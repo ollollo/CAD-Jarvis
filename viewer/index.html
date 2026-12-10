@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CAD-Jarvis — Live 3D HUD</title>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #121821;
+      --panel-2: #18212e;
+      --border: #263345;
+      --text: #e6edf3;
+      --muted: #8b9bb0;
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --err: #f87171;
+      --font-sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: "Cascadia Code", "Consolas", monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text); font-family: var(--font-sans);
+    }
+    .app {
+      display: grid;
+      grid-template-columns: 1fr 370px;
+      height: 100vh;
+      width: 100vw;
+    }
+    .viewport-wrap {
+      position: relative;
+      background: radial-gradient(circle at 50% 45%, #141c27 0%, #0b0f14 85%);
+      overflow: hidden;
+    }
+    #viewport { width: 100%; height: 100%; display: block; }
+    .hud-top {
+      position: absolute; top: 12px; left: 12px; right: 12px;
+      display: flex; justify-content: space-between; align-items: center;
+      pointer-events: none; gap: 10px;
+    }
+    .hud-group {
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+      pointer-events: auto;
+    }
+    .brand {
+      background: rgba(18, 24, 33, 0.9); border: 1px solid var(--border);
+      padding: 6px 12px; border-radius: 6px; font-weight: 700; letter-spacing: 0.06em;
+      font-size: 13px; color: var(--accent);
+    }
+    .pill {
+      background: rgba(18, 24, 33, 0.9); border: 1px solid var(--border);
+      padding: 5px 10px; border-radius: 6px; font-size: 12px; color: var(--muted);
+      font-family: var(--font-mono);
+    }
+    .pill.ok { color: var(--ok); border-color: rgba(52, 211, 153, 0.45); }
+    .pill.warn { color: var(--warn); border-color: rgba(251, 191, 36, 0.45); }
+    .pill.err { color: var(--err); border-color: rgba(248, 113, 113, 0.45); }
+    .btn {
+      background: var(--panel); color: var(--text); border: 1px solid var(--border);
+      padding: 6px 10px; border-radius: 6px; font-size: 12px; cursor: pointer;
+      user-select: none;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn.active { background: rgba(56, 189, 248, 0.16); border-color: var(--accent); color: var(--accent); }
+    .hud-bottom {
+      position: absolute; left: 12px; bottom: 12px;
+      background: rgba(18, 24, 33, 0.92); border: 1px solid var(--border);
+      padding: 8px 12px; border-radius: 8px; display: flex; align-items: center; gap: 10px;
+      font-size: 12px;
+    }
+    .hud-bottom input[type="range"] { width: 140px; accent-color: var(--accent); }
+    .sidebar {
+      background: var(--panel); border-left: 1px solid var(--border);
+      display: flex; flex-direction: column; height: 100vh; min-width: 0;
+    }
+    .section {
+      padding: 12px 14px; border-bottom: 1px solid var(--border);
+    }
+    .section-title {
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em;
+      color: var(--muted); margin: 0 0 8px 0; font-weight: 600;
+    }
+    .metrics-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+    }
+    .metric {
+      background: var(--panel-2); border: 1px solid var(--border);
+      border-radius: 6px; padding: 7px 9px;
+    }
+    .metric-label { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    .metric-val { font-size: 13px; font-family: var(--font-mono); margin-top: 2px; font-weight: 600; }
+    .metric.wide { grid-column: 1 / -1; }
+    .feed {
+      flex: 1; overflow-y: auto; padding: 12px 14px;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .msg {
+      padding: 8px 10px; border-radius: 6px; font-size: 13px; line-height: 1.4;
+      border: 1px solid var(--border); word-break: break-word;
+    }
+    .msg.user { background: rgba(56, 189, 248, 0.1); border-color: rgba(56, 189, 248, 0.35); }
+    .msg.jarvis { background: var(--panel-2); }
+    .msg.tool {
+      background: rgba(251, 191, 36, 0.07); border-color: rgba(251, 191, 36, 0.3);
+      font-family: var(--font-mono); font-size: 11px; color: var(--warn);
+    }
+    .msg.error {
+      background: rgba(248, 113, 113, 0.1); border-color: rgba(248, 113, 113, 0.4);
+      color: var(--err); font-size: 12px;
+    }
+    .controls {
+      padding: 12px 14px; border-top: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 8px; background: #0f151d;
+    }
+    .ptt-row { display: flex; gap: 8px; align-items: center; }
+    #pttBtn {
+      flex: 1; padding: 10px 12px; font-weight: 600; font-size: 13px;
+      background: rgba(56, 189, 248, 0.14); border: 1px solid var(--accent); color: var(--accent);
+      border-radius: 6px; cursor: pointer;
+    }
+    #pttBtn.recording {
+      background: rgba(248, 113, 113, 0.25); border-color: var(--err); color: #fff;
+    }
+    .chat-row { display: flex; gap: 6px; }
+    #textInput {
+      flex: 1; background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; font-size: 13px;
+    }
+    #textInput:focus { outline: none; border-color: var(--accent); }
+    #sendBtn {
+      padding: 8px 14px; background: var(--accent); color: #081018;
+      border: none; border-radius: 6px; font-weight: 700; cursor: pointer; font-size: 13px;
+    }
+    #sendBtn:disabled { opacity: 0.45; cursor: not-allowed; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="app">
+    <main class="viewport-wrap">
+      <canvas id="viewport"></canvas>
+
+      <div class="hud-top">
+        <div class="hud-group">
+          <div class="brand">CAD-JARVIS // HUD</div>
+          <div id="wsBadge" class="pill warn">WS: connecting</div>
+          <div id="statusBadge" class="pill">Status: idle</div>
+        </div>
+        <div class="hud-group">
+          <button id="wireframeBtn" class="btn" type="button">Wireframe</button>
+          <button id="edgesBtn" class="btn active" type="button">Edges</button>
+          <button id="resetCamBtn" class="btn" type="button">Reset View</button>
+          <button id="reloadStlBtn" class="btn" type="button">Reload STL</button>
+        </div>
+      </div>
+
+      <div class="hud-bottom">
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+          <input id="cutawayToggle" type="checkbox" />
+          <span>Cutaway Y</span>
+        </label>
+        <input id="cutawaySlider" type="range" min="0" max="100" value="50" disabled />
+        <span id="cutawayVal" style="font-family:var(--font-mono);color:var(--muted);min-width:62px;">off</span>
+      </div>
+    </main>
+
+    <aside class="sidebar">
+      <div class="section">
+        <h2 class="section-title">Telemetry</h2>
+        <div class="metrics-grid">
+          <div class="metric">
+            <div class="metric-label">Watertight</div>
+            <div id="mWatertight" class="metric-val">—</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Shell Count</div>
+            <div id="mShells" class="metric-val">—</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Volume</div>
+            <div id="mVolume" class="metric-val">—</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Triangles</div>
+            <div id="mTris" class="metric-val">—</div>
+          </div>
+          <div class="metric wide">
+            <div class="metric-label">Bounding Box (X × Y × Z мм)</div>
+            <div id="mBbox" class="metric-val">—</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="feed" class="feed">
+        <div class="msg jarvis">CAD-Jarvis готов. Зажмите <b>Space</b> для голосовой команды или введите задачу ниже.</div>
+      </div>
+
+      <div class="controls">
+        <div class="ptt-row">
+          <button id="pttBtn" type="button">Hold [Space] to Speak</button>
+          <button id="ttsBtn" class="btn active" type="button">TTS: ON</button>
+        </div>
+        <div class="chat-row">
+          <input id="textInput" type="text" placeholder="Например: увеличь стенку до 4 мм..." autocomplete="off" />
+          <button id="sendBtn" type="button">Send</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { STLLoader } from "three/addons/loaders/STLLoader.js";
+
+    const canvas = document.getElementById("viewport");
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "low-power" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.localClippingEnabled = true;
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 5000);
+    camera.up.set(0, 0, 1); // Native OpenSCAD Z-up
+    camera.position.set(85, -85, 65);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = false; // On-demand rendering without continuous 60fps loop
+
+    scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.95));
+    const keyLight = new THREE.DirectionalLight(0xffffff, 0.9);
+    keyLight.position.set(80, -90, 120);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.45);
+    rimLight.position.set(-90, 80, 60);
+    scene.add(rimLight);
+
+    const grid = new THREE.GridHelper(200, 20, 0x334155, 0x1e293b);
+    grid.rotation.x = Math.PI / 2; // XY build plate
+    scene.add(grid);
+    scene.add(new THREE.AxesHelper(35));
+
+    const clipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    let modelMesh = null;
+    let edgeLines = null;
+    let currentBox = null;
+    let hasFramedOnce = false;
+    let wireframeOn = false;
+    let edgesOn = true;
+
+    function renderOnce() {
+      renderer.render(scene, camera);
+    }
+
+    function resizeViewport() {
+      const parent = canvas.parentElement;
+      const w = parent.clientWidth || 1;
+      const h = parent.clientHeight || 1;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+      renderOnce();
+    }
+    window.addEventListener("resize", resizeViewport);
+    controls.addEventListener("change", renderOnce);
+    resizeViewport();
+
+    function frameModel(box) {
+      const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
+      box.getCenter(center);
+      box.getSize(size);
+      const radius = Math.max(size.length() * 0.5, 10);
+      controls.target.copy(center);
+      camera.position.set(center.x + radius * 1.8, center.y - radius * 2.1, center.z + radius * 1.4);
+      camera.near = Math.max(0.1, radius * 0.01);
+      camera.far = Math.max(1000, radius * 25);
+      camera.updateProjectionMatrix();
+      controls.update();
+      renderOnce();
+    }
+
+    function applyClipping() {
+      const toggle = document.getElementById("cutawayToggle");
+      const slider = document.getElementById("cutawaySlider");
+      const label = document.getElementById("cutawayVal");
+      slider.disabled = !toggle.checked || !currentBox;
+      if (!toggle.checked || !currentBox) {
+        label.textContent = "off";
+        if (modelMesh) modelMesh.material.clippingPlanes = [];
+        if (edgeLines) edgeLines.material.clippingPlanes = [];
+        renderOnce();
+        return;
+      }
+      const t = Number(slider.value) / 100;
+      const minY = currentBox.min.y - 0.5;
+      const maxY = currentBox.max.y + 0.5;
+      const cutY = minY + (maxY - minY) * t;
+      clipPlane.constant = -cutY;
+      label.textContent = `Y=${cutY.toFixed(1)}mm`;
+      if (modelMesh) modelMesh.material.clippingPlanes = [clipPlane];
+      if (edgeLines) edgeLines.material.clippingPlanes = [clipPlane];
+      renderOnce();
+    }
+
+    const loader = new STLLoader();
+    async function loadSTL(forceFrame = false) {
+      try {
+        const resp = await fetch(`/model.stl?t=${Date.now()}`, { cache: "no-store" });
+        if (!resp.ok) return;
+        const buf = await resp.arrayBuffer();
+        if (buf.byteLength < 84) return;
+        const geom = loader.parse(buf);
+        geom.computeVertexNormals();
+        geom.computeBoundingBox();
+
+        if (modelMesh) {
+          scene.remove(modelMesh);
+          modelMesh.geometry.dispose();
+          modelMesh.material.dispose();
+        }
+        if (edgeLines) {
+          scene.remove(edgeLines);
+          edgeLines.geometry.dispose();
+          edgeLines.material.dispose();
+        }
+
+        const mat = new THREE.MeshStandardMaterial({
+          color: 0xd4a93a,
+          roughness: 0.42,
+          metalness: 0.15,
+          wireframe: wireframeOn,
+          side: THREE.DoubleSide,
+        });
+        modelMesh = new THREE.Mesh(geom, mat);
+        scene.add(modelMesh);
+
+        const edgesGeom = new THREE.EdgesGeometry(geom, 24);
+        const edgesMat = new THREE.LineBasicMaterial({ color: 0x0f172a });
+        edgeLines = new THREE.LineSegments(edgesGeom, edgesMat);
+        edgeLines.visible = edgesOn;
+        scene.add(edgeLines);
+
+        currentBox = geom.boundingBox.clone();
+        if (!hasFramedOnce || forceFrame) {
+          frameModel(currentBox);
+          hasFramedOnce = true;
+        }
+        applyClipping();
+      } catch (err) {
+        console.warn("STL load skipped:", err);
+      }
+    }
+
+    document.getElementById("wireframeBtn").addEventListener("click", (e) => {
+      wireframeOn = !wireframeOn;
+      e.target.classList.toggle("active", wireframeOn);
+      if (modelMesh) modelMesh.material.wireframe = wireframeOn;
+      renderOnce();
+    });
+    document.getElementById("edgesBtn").addEventListener("click", (e) => {
+      edgesOn = !edgesOn;
+      e.target.classList.toggle("active", edgesOn);
+      if (edgeLines) edgeLines.visible = edgesOn;
+      renderOnce();
+    });
+    document.getElementById("resetCamBtn").addEventListener("click", () => {
+      if (currentBox) frameModel(currentBox);
+    });
+    document.getElementById("reloadStlBtn").addEventListener("click", () => loadSTL(false));
+    document.getElementById("cutawayToggle").addEventListener("change", applyClipping);
+    document.getElementById("cutawaySlider").addEventListener("input", applyClipping);
+
+    // Telemetry & HUD feed
+    const feed = document.getElementById("feed");
+    const wsBadge = document.getElementById("wsBadge");
+    const statusBadge = document.getElementById("statusBadge");
+    const textInput = document.getElementById("textInput");
+    const sendBtn = document.getElementById("sendBtn");
+    const pttBtn = document.getElementById("pttBtn");
+    const ttsBtn = document.getElementById("ttsBtn");
+    let ttsEnabled = true;
+
+    ttsBtn.addEventListener("click", () => {
+      ttsEnabled = !ttsEnabled;
+      ttsBtn.classList.toggle("active", ttsEnabled);
+      ttsBtn.textContent = ttsEnabled ? "TTS: ON" : "TTS: OFF";
+      if (!ttsEnabled && window.speechSynthesis) window.speechSynthesis.cancel();
+    });
+
+    function addFeed(cls, text) {
+      const div = document.createElement("div");
+      div.className = `msg ${cls}`;
+      div.textContent = text;
+      feed.appendChild(div);
+      feed.scrollTop = feed.scrollHeight;
+    }
+
+    function speakText(text) {
+      if (!ttsEnabled || !window.speechSynthesis || !text) return;
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "ru-RU";
+      utter.rate = 1.05;
+      window.speechSynthesis.speak(utter);
+    }
+
+    function updateMetrics(metrics) {
+      if (!metrics) return;
+      const wt = document.getElementById("mWatertight");
+      if (typeof metrics.is_watertight === "boolean") {
+        wt.textContent = metrics.is_watertight ? "WATER-TIGHT" : "OPEN / ERROR";
+        wt.style.color = metrics.is_watertight ? "var(--ok)" : "var(--err)";
+      }
+      if (metrics.shell_count != null) document.getElementById("mShells").textContent = String(metrics.shell_count);
+      if (metrics.volume_cm3 != null) document.getElementById("mVolume").textContent = `${Number(metrics.volume_cm3).toFixed(2)} cm³`;
+      if (metrics.triangle_count != null) document.getElementById("mTris").textContent = String(metrics.triangle_count);
+      if (metrics.bounding_box && Array.isArray(metrics.bounding_box.size)) {
+        const [x, y, z] = metrics.bounding_box.size;
+        document.getElementById("mBbox").textContent = `${Number(x).toFixed(1)} × ${Number(y).toFixed(1)} × ${Number(z).toFixed(1)} mm`;
+      }
+    }
+
+    // WebSocket connection
+    let ws = null;
+    let wsPort = Number(window.location.port || 8765) + 1;
+
+    async function connectWS() {
+      try {
+        const cfgResp = await fetch("/config.json", { cache: "no-store" });
+        if (cfgResp.ok) {
+          const cfg = await cfgResp.json();
+          if (cfg.ws_port) wsPort = cfg.ws_port;
+          if (cfg.metrics) updateMetrics(cfg.metrics);
+        }
+      } catch (_) {}
+
+      ws = new WebSocket(`ws://127.0.0.1:${wsPort}`);
+      ws.onopen = () => {
+        wsBadge.textContent = `WS: 127.0.0.1:${wsPort}`;
+        wsBadge.className = "pill ok";
+      };
+      ws.onclose = () => {
+        wsBadge.textContent = "WS: reconnecting...";
+        wsBadge.className = "pill warn";
+        setTimeout(connectWS, 2000);
+      };
+      ws.onmessage = (ev) => {
+        let msg;
+        try { msg = JSON.parse(ev.data); } catch { return; }
+        if (msg.type === "thinking") {
+          statusBadge.textContent = `Status: ${msg.detail || "thinking"}`;
+          statusBadge.className = "pill warn";
+        } else if (msg.type === "tool_call") {
+          statusBadge.textContent = `Tool: ${msg.name}`;
+          statusBadge.className = "pill warn";
+          addFeed("tool", `[MCP] ${msg.name}(${msg.args_preview || ""}) → ${msg.ok ? "OK" : "ERR"}`);
+        } else if (msg.type === "model_updated") {
+          updateMetrics(msg.metrics);
+          loadSTL(false);
+        } else if (msg.type === "reply") {
+          statusBadge.textContent = "Status: idle";
+          statusBadge.className = "pill ok";
+          if (msg.metrics) updateMetrics(msg.metrics);
+          addFeed("jarvis", msg.text || "(пустой ответ)");
+          speakText(msg.text || "");
+          loadSTL(false);
+        } else if (msg.type === "error") {
+          statusBadge.textContent = "Status: error";
+          statusBadge.className = "pill err";
+          addFeed("error", `Ошибка: ${msg.message || "unknown"}`);
+        }
+      };
+    }
+
+    function sendTextPrompt() {
+      const text = textInput.value.trim();
+      if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
+      addFeed("user", text);
+      ws.send(JSON.stringify({ type: "text", text }));
+      textInput.value = "";
+    }
+    sendBtn.addEventListener("click", sendTextPrompt);
+    textInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); sendTextPrompt(); }
+    });
+
+    // Browser-only Push-to-Talk via MediaRecorder API
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let activeStream = null;
+    let isRecording = false;
+
+    async function startRecording() {
+      if (isRecording || !ws || ws.readyState !== WebSocket.OPEN) return;
+      try {
+        activeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const preferredMime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : (MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "");
+        mediaRecorder = preferredMime
+          ? new MediaRecorder(activeStream, { mimeType: preferredMime })
+          : new MediaRecorder(activeStream);
+        audioChunks = [];
+        mediaRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) audioChunks.push(ev.data); };
+        mediaRecorder.onstop = async () => {
+          const mime = (mediaRecorder && mediaRecorder.mimeType) || "audio/webm";
+          const blob = new Blob(audioChunks, { type: mime });
+          if (activeStream) activeStream.getTracks().forEach((t) => t.stop());
+          activeStream = null;
+          if (blob.size < 200) return;
+          const b64 = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              const res = String(reader.result || "");
+              resolve(res.includes(",") ? res.split(",", 2)[1] : res);
+            };
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+          });
+          addFeed("user", `[Голос ${(blob.size / 1024).toFixed(1)} KB]`);
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "audio", mime: mime.split(";")[0], data_b64: b64 }));
+          }
+        };
+        mediaRecorder.start();
+        isRecording = true;
+        pttBtn.classList.add("recording");
+        pttBtn.textContent = "Recording... Release to Send";
+        statusBadge.textContent = "Status: recording";
+        statusBadge.className = "pill err";
+      } catch (err) {
+        addFeed("error", `Микрофон недоступен: ${err.message}`);
+      }
+    }
+
+    function stopRecording() {
+      if (!isRecording) return;
+      isRecording = false;
+      pttBtn.classList.remove("recording");
+      pttBtn.textContent = "Hold [Space] to Speak";
+      if (mediaRecorder && mediaRecorder.state !== "inactive") mediaRecorder.stop();
+    }
+
+    pttBtn.addEventListener("pointerdown", (e) => { e.preventDefault(); startRecording(); });
+    window.addEventListener("pointerup", stopRecording);
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space" && !e.repeat && document.activeElement !== textInput) {
+        e.preventDefault();
+        startRecording();
+      }
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.code === "Space" && isRecording) {
+        e.preventDefault();
+        stopRecording();
+      }
+    });
+
+    connectWS();
+    loadSTL(true);
+  </script>
+</body>
+</html>

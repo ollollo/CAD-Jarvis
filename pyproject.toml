@@ -10,6 +10,8 @@ requires-python = ">=3.11"
 dependencies = [
     "pillow",
     "mcp",
+    "google-genai",
+    "websockets",
 ]
 
 [tool.setuptools.packages.find]
