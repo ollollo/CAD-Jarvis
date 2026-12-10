@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "seed_version": "0.1.0",
+  "mode": "project",
+  "hydrated": true,
+  "project_name": "CAD-Jarvis",
+  "harness": "antigravity",
+  "model": "gemini",
+  "allow_proxy": false,
+  "routing_mode": "native",
+  "generated_files": [
+    ".agents/mcp.json",
+    ".agents/rules/project-seed.md"
+  ]
+}

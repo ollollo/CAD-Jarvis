@@ -1,0 +1,33 @@
+# Python & local environments
+__pycache__/
+*.py[cod]
+*.pyc
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets & local overrides (NEVER commit)
+.env
+.env.local
+.env.*.local
+
+# OS & editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# CAD-Jarvis build outputs & 3D binaries (never track in code Git)
+workspace/build/
+*.stl
+*.3mf
+
+# SEED:ADAPTERS:START
+# Generated harness adapter artifacts (managed by hydrate.py --sync-adapters)
+/.agents/mcp.json
+/.agents/rules/
+# SEED:ADAPTERS:END

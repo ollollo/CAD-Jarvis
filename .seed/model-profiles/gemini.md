@@ -1,0 +1,11 @@
+### Model Overlay: Gemini
+- Anchor every architectural or code claim to directly inspected repository files; never rely on memory alone.
+- Keep context lean: load skills on demand from `.agents/skills/` and inspect CLI tools via `--describe` first.
+- Make small, verifiable edits and run targeted checks immediately after each phase.
+- Enforce strict schema and type fidelity across JSON, TOML, YAML, and CLI contracts.
+- Avoid verbose narration; communicate decisions, diffs, and verification evidence concisely.
+- Prefer stdlib-first Code Mode CLI tools in `.agents/tools/` over adding heavyweight MCP integrations.
+- Check cross-platform path and encoding behavior (POSIX and Windows, UTF-8) when touching filesystem code.
+- Respect `.seed/policies/security.json` HITL boundaries; never embed literal secrets in code or configs.
+- Keep `docs/architecture.md` and `docs/decisions/` synchronized with implemented reality.
+- Always execute `python .seed/scripts/verify.py` after changes and report exact command results.

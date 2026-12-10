@@ -1,0 +1,60 @@
+{
+  "schema_version": "1.0",
+  "trusted_domains": [
+    "github.com",
+    "docs.python.org",
+    "pypi.org",
+    "registry.npmjs.org",
+    "modelcontextprotocol.io"
+  ],
+  "blocked_secret_patterns": [
+    {
+      "id": "openai_key",
+      "regex": "sk-(?:proj-)?[A-Za-z0-9_-]{24,}"
+    },
+    {
+      "id": "anthropic_key",
+      "regex": "sk-ant-[A-Za-z0-9_-]{24,}"
+    },
+    {
+      "id": "google_api_key",
+      "regex": "AIza[0-9A-Za-z_-]{35}"
+    },
+    {
+      "id": "xai_key",
+      "regex": "xai-[A-Za-z0-9]{24,}"
+    },
+    {
+      "id": "github_pat",
+      "regex": "gh[pousr]_[A-Za-z0-9]{36}"
+    },
+    {
+      "id": "aws_access_key",
+      "regex": "AKIA[0-9A-Z]{16}"
+    },
+    {
+      "id": "private_key_block",
+      "regex": "-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"
+    }
+  ],
+  "hitl_gates": [
+    "destructive_shell",
+    "production_deploy",
+    "secret_access",
+    "mcp_install",
+    "external_network_mutation"
+  ],
+  "skill_audit_requirements": {
+    "flat_directory": true,
+    "kebab_case_name_match": true,
+    "max_rule_bytes": 24576,
+    "require_describe_flag_for_cli": true,
+    "forbid_literal_secrets": true
+  },
+  "mcp_policy": {
+    "code_mode_first": true,
+    "default_active_servers": 0,
+    "require_env_refs_only": true,
+    "require_audit_checklist": true
+  }
+}

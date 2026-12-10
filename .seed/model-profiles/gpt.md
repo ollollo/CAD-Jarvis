@@ -1,0 +1,11 @@
+### Model Overlay: GPT
+- Start with a brief, concrete execution plan before making multi-file edits; avoid over-explaining routine steps.
+- Inspect exact symbol definitions and call sites before changing interfaces or data contracts.
+- Batch independent read-only inspections and independent edits to minimize round-trip overhead.
+- Keep implementations strictly scoped to the task; resist adding unrequested abstractions or dependencies.
+- Validate assumptions against actual code and runtime output rather than relying on prior patterns.
+- Write deterministic, self-contained tests covering both happy paths and failure modes.
+- Treat `.seed/capabilities.json` as the single source of truth; never hand-edit gitignored adapter artifacts.
+- Surface blockers, ambiguous requirements, or security gate triggers immediately instead of guessing.
+- Keep `AGENTS.md` and rule files concise and strictly below the 24 KB limit.
+- Always run `python .seed/scripts/verify.py` and project tests before declaring completion.

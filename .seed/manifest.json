@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0",
+  "seed_version": "0.1.0",
+  "upstream_paths": [
+    ".seed/manifest.json",
+    ".seed/policies/security.json",
+    ".seed/templates",
+    ".seed/model-profiles",
+    ".seed/adapters",
+    ".seed/scripts",
+    ".agents/skills/capability-forge",
+    ".agents/skills/project-memory",
+    ".agents/tools/repo_inspect.py",
+    "docs/decisions/000-template.md",
+    "BOOTSTRAP_PROMPT.md"
+  ],
+  "protected_paths": [
+    "AGENTS.md",
+    "docs/architecture.md",
+    ".seed/seed.json",
+    ".seed/capabilities.json",
+    ".gitignore",
+    ".env",
+    ".env.local"
+  ]
+}

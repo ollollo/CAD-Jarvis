@@ -1,0 +1,93 @@
+{
+  "schema_version": "1.0",
+  "sandbox": {
+    "mode": "workspace-write",
+    "network": "restricted",
+    "writable_roots": [
+      "."
+    ]
+  },
+  "approval": {
+    "policy": "on-request",
+    "require_hitl_for": [
+      "destructive_shell",
+      "network_exfiltration",
+      "secret_access",
+      "mcp_install"
+    ]
+  },
+  "skills": [
+    {
+      "name": "capability-forge",
+      "path": ".agents/skills/capability-forge/SKILL.md",
+      "source": "upstream"
+    },
+    {
+      "name": "project-memory",
+      "path": ".agents/skills/project-memory/SKILL.md",
+      "source": "upstream"
+    }
+  ],
+  "tools": [
+    {
+      "name": "repo-inspect",
+      "path": ".agents/tools/repo_inspect.py",
+      "describe_flag": "--describe",
+      "runtime": "python3",
+      "source": "upstream"
+    }
+  ],
+  "mcp_servers": {},
+  "harness_overrides": {
+    "codex": {
+      "config_file": ".codex/config.toml",
+      "default_models": {
+        "gpt": "gpt-5.3-codex",
+        "claude": "claude-sonnet-4-6",
+        "gemini": "gemini-2.5-pro",
+        "grok": "grok-4"
+      },
+      "proxy_provider_name": "seed_proxy",
+      "proxy_base_url_env": "SEED_PROXY_BASE_URL",
+      "proxy_api_key_env": "SEED_PROXY_API_KEY"
+    },
+    "claude-code": {
+      "bridge_file": "CLAUDE.md",
+      "settings_file": ".claude/settings.json",
+      "mcp_file": ".mcp.json",
+      "mirror_skills_dir": ".claude/skills",
+      "default_models": {
+        "claude": "claude-sonnet-4-6",
+        "gpt": "gpt-5.3-codex",
+        "gemini": "gemini-2.5-pro",
+        "grok": "grok-4"
+      },
+      "proxy_base_url_env": "SEED_PROXY_BASE_URL",
+      "proxy_api_key_env": "SEED_PROXY_API_KEY"
+    },
+    "antigravity": {
+      "rules_file": ".agents/rules/project-seed.md",
+      "mcp_file": ".agents/mcp.json",
+      "rule_trigger": "always_on",
+      "default_models": {
+        "gemini": "gemini-2.5-pro",
+        "claude": "claude-sonnet-4-6",
+        "gpt": "gpt-5.3-codex",
+        "grok": "grok-4"
+      },
+      "proxy_base_url_env": "SEED_PROXY_BASE_URL",
+      "proxy_api_key_env": "SEED_PROXY_API_KEY"
+    },
+    "dsh": {
+      "config_file": ".dsh/config.yaml",
+      "default_models": {
+        "claude": "claude-sonnet-4-6",
+        "gpt": "gpt-5.3-codex",
+        "gemini": "gemini-2.5-pro",
+        "grok": "grok-4"
+      },
+      "proxy_base_url_env": "SEED_PROXY_BASE_URL",
+      "proxy_api_key_env": "SEED_PROXY_API_KEY"
+    }
+  }
+}

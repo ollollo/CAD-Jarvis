@@ -1,0 +1,36 @@
+# AGENTS.md — {{PROJECT_NAME}}
+
+This repository was initialized from `project-seed`. Keep this file concise (`<= 24 KB`) and actionable.
+
+## Source of Truth & Architecture
+
+- **System architecture:** Read and maintain `docs/architecture.md`.
+- **Architectural decisions:** Record significant choices as numbered ADRs in `docs/decisions/` using `docs/decisions/000-template.md` (via the `project-memory` skill).
+- **Capabilities registry:** `.seed/capabilities.json` is the single source of truth for sandbox, approvals, skills, CLI tools, and MCP servers. Never edit generated harness adapter files manually; run `python .seed/scripts/hydrate.py --sync-adapters` instead.
+- **Security policy:** Follow `.seed/policies/security.json`. Never commit secrets; reference environment variable names only and document them in `.env.example`.
+
+## Capabilities & Lazy Context (Code Mode First)
+
+- **Skills:** Stored flat in `.agents/skills/<skill-name>/SKILL.md` (`name` in YAML frontmatter MUST match directory name in kebab-case). Load skills on demand.
+- **CLI Tools (Preferred):** Place reusable project automation in `.agents/tools/` with a mandatory `--describe` flag returning a compact JSON contract.
+- **MCP Servers (Last Resort):** Keep 0 unnecessary MCP servers enabled. Before adding any Skill, CLI tool, or MCP server, follow the `capability-forge` skill and its `audit-checklist.md`.
+
+## Model Behavior Profile
+
+<!-- SEED:MODEL_OVERLAY:START -->
+{{MODEL_OVERLAY}}
+<!-- SEED:MODEL_OVERLAY:END -->
+
+## Project-Specific Rules
+
+<!-- Add repository-specific build, test, style, and domain rules below. `--sync-adapters` preserves everything outside the SEED:MODEL_OVERLAY markers. -->
+
+- Keep changes minimal, tested, and aligned with `docs/architecture.md`.
+
+## Definition of Done
+
+Run verification before completing any task:
+
+```bash
+python .seed/scripts/verify.py
+```

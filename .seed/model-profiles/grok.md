@@ -1,0 +1,11 @@
+### Model Overlay: Grok
+- Optimize for direct, verifiable engineering execution with zero filler or speculative commentary.
+- Verify repository state, schemas, and file contents first before proposing or applying edits.
+- Keep diffs tight, readable, and strictly aligned with existing module conventions.
+- Prefer fast local CLI tools (`.agents/tools/* --describe`) and deterministic scripts over manual guesswork.
+- Handle error paths explicitly: fail fast with actionable diagnostics and non-zero exit codes.
+- Never silently bypass validation checks, compatibility constraints, or security policies.
+- Pause and ask for explicit human approval on HITL-gated actions defined in `.seed/policies/security.json`.
+- Maintain strict separation between canonical `.seed/` config and derived gitignored harness adapters.
+- Log architectural shifts in `docs/architecture.md` and numbered ADRs under `docs/decisions/`.
+- Confirm Definition of Done by running `python .seed/scripts/verify.py` and the test suite before finishing.

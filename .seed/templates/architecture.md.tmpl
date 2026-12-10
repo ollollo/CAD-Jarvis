@@ -1,0 +1,30 @@
+# {{PROJECT_NAME}} — Architecture
+
+- **Harness:** `{{HARNESS}}`
+- **Model Family:** `{{MODEL}}`
+- **Template Engine:** `project-seed`
+
+## 1. System Overview & Goals
+
+<!-- Describe what {{PROJECT_NAME}} does, its target users, and non-functional constraints. -->
+
+## 2. Core Components
+
+| Component | Responsibility | Location |
+| :--- | :--- | :--- |
+| Core Engine | <!-- Fill in --> | `src/` |
+| Agent Automation | Code Mode CLI tools & project skills | `.agents/` |
+
+## 3. Data Flow & External Boundaries
+
+<!-- Document key inputs, outputs, storage, and external APIs/services. -->
+
+## 4. Security & Operational Constraints
+
+- Secrets are supplied strictly via environment variables (documented in `.env.example`).
+- Sandbox, approval, and capability policies live in `.seed/capabilities.json` and `.seed/policies/security.json`.
+
+## 5. Decision Log (ADR Index)
+
+- [000-template.md](decisions/000-template.md) — ADR template
+<!-- Add links to 001-*.md, 002-*.md as decisions are recorded via the `project-memory` skill. -->

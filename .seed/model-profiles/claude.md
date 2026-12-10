@@ -1,0 +1,11 @@
+### Model Overlay: Claude
+- Read only the exact files and line ranges needed before editing; avoid bulk-loading unrelated modules.
+- State assumptions, edge cases, and trade-offs explicitly before writing non-trivial code.
+- Keep edits surgical and minimal; do not refactor untouched files unless explicitly requested.
+- Prefer direct CLI execution (`--describe` tools, tests, linters) over speculative reasoning.
+- Do not fabricate command output, file paths, or passing test results; verify every claim with tool output.
+- Break multi-file changes into small, testable checkpoints and verify each step before moving on.
+- Respect `.seed/policies/security.json` HITL gates before destructive shell commands or external mutations.
+- Keep responses concise, technical, and anchored to concrete file paths and diffs.
+- Update `docs/architecture.md` or add an ADR whenever a change alters module boundaries or contracts.
+- Always finish by running `python .seed/scripts/verify.py` and reporting real exit status.
