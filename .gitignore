@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 *.pyc
 *$py.class
+*.egg-info/
 .venv/
 venv/
 .pytest_cache/
@@ -23,6 +24,7 @@ Thumbs.db
 
 # CAD-Jarvis build outputs & 3D binaries (never track in code Git)
 workspace/build/
+workspace/.snapshots/
 *.stl
 *.3mf
 
