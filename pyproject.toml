@@ -9,6 +9,7 @@ description = "Lightweight parametric CAD core with pure-stdlib STL audit and 4-
 requires-python = ">=3.11"
 dependencies = [
     "pillow",
+    "mcp",
 ]
 
 [tool.setuptools.packages.find]
