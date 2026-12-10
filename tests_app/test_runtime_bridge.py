@@ -14,12 +14,13 @@ from types import SimpleNamespace
 from urllib.request import urlopen
 
 from PIL import Image
+import websockets
 from google.genai import types
 
 from cad_jarvis.mcp_server.server import create_server
-from cad_jarvis.runtime.agent_loop import CadAgentLoop, mcp_tools_to_genai_tools
+from cad_jarvis.runtime.agent_loop import CadAgentLoop, load_local_dotenv, mcp_tools_to_genai_tools, normalize_audio_mime
 from cad_jarvis.runtime.mcp_bridge import McpStdioBridge, McpToolSpec
-from cad_jarvis.runtime.server import _make_http_handler, handle_ws_message
+from cad_jarvis.runtime.server import _make_http_handler, handle_ws_message, run_runtime_server
 from cad_jarvis.workspace_store import WorkspaceStore
 
 
@@ -256,6 +257,112 @@ class TestRuntimeBridge(unittest.TestCase):
         self.assertEqual(len(tools), 8)
         self.assertTrue(state["ok"])
         self.assertIn("length = 80;", state["params_text"])
+
+    def test_firefox_audio_mime_normalization_and_bom_dotenv(self) -> None:
+        self.assertEqual(normalize_audio_mime("audio/ogg;codecs=opus"), "audio/ogg")
+        self.assertEqual(normalize_audio_mime("audio/webm;codecs=opus"), "audio/webm")
+        self.assertEqual(normalize_audio_mime("AUDIO/OGG; codecs=opus"), "audio/ogg")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            env_file.write_bytes(
+                b"\xef\xbb\xbfCAD_JARVIS_TEST_BOM_PORT=9999 # inline comment\n"
+                b'export CAD_JARVIS_TEST_MODEL="gemini-2.5-flash"\n'
+            )
+            import os
+
+            os.environ.pop("CAD_JARVIS_TEST_BOM_PORT", None)
+            os.environ.pop("CAD_JARVIS_TEST_MODEL", None)
+            try:
+                load_local_dotenv(env_file)
+                self.assertEqual(os.environ.get("CAD_JARVIS_TEST_BOM_PORT"), "9999")
+                self.assertEqual(os.environ.get("CAD_JARVIS_TEST_MODEL"), "gemini-2.5-flash")
+            finally:
+                os.environ.pop("CAD_JARVIS_TEST_BOM_PORT", None)
+                os.environ.pop("CAD_JARVIS_TEST_MODEL", None)
+
+    def test_live_runtime_server_http_and_websocket_handshake_on_ephemeral_ports(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws_dir = Path(tmp) / "workspace"
+            WorkspaceStore(ws_dir).init_workspace()
+            html_file = Path(tmp) / "index.html"
+            html_file.write_text("<html><body>Live Smoke HUD</body></html>", encoding="utf-8")
+
+            resp_audio = SimpleNamespace(
+                candidates=[SimpleNamespace(content=types.Content(role="model", parts=[types.Part.from_text(text="Ок, Firefox OGG принят.")]))],
+                function_calls=[],
+                text="Ок, Firefox OGG принят.",
+            )
+            fake_client = _FakeGenaiClient([resp_audio])
+
+            async def _run_smoke() -> tuple[int, dict[str, Any], list[dict[str, Any]]]:
+                stop_event = asyncio.Event()
+                ready_event = asyncio.Event()
+                ports: dict[str, int] = {}
+
+                def _on_ready(h_port: int, w_port: int) -> None:
+                    ports["http"] = h_port
+                    ports["ws"] = w_port
+                    ready_event.set()
+
+                srv_task = asyncio.create_task(
+                    run_runtime_server(
+                        http_port=0,
+                        ws_port=0,
+                        workspace_dir=ws_dir,
+                        viewer_html=html_file,
+                        stop_event=stop_event,
+                        on_ready=_on_ready,
+                        genai_client=fake_client,
+                    )
+                )
+                try:
+                    await asyncio.wait_for(ready_event.wait(), timeout=20.0)
+                    h_port, w_port = ports["http"], ports["ws"]
+
+                    def _fetch_http() -> tuple[int, dict[str, Any]]:
+                        with urlopen(f"http://127.0.0.1:{h_port}/", timeout=5) as r1:
+                            status = r1.status
+                            body = r1.read()
+                            self.assertIn(b"Live Smoke HUD", body)
+                        with urlopen(f"http://127.0.0.1:{h_port}/config.json", timeout=5) as r2:
+                            cfg = json.loads(r2.read().decode("utf-8"))
+                        return status, cfg
+
+                    http_status, cfg = await asyncio.to_thread(_fetch_http)
+
+                    ws_events: list[dict[str, Any]] = []
+                    async with websockets.connect(
+                        f"ws://127.0.0.1:{w_port}",
+                        origin=f"http://127.0.0.1:{h_port}",
+                        open_timeout=5,
+                    ) as client_ws:
+                        payload = {
+                            "type": "audio",
+                            "mime": "audio/ogg;codecs=opus",
+                            "data_b64": base64.b64encode(b"OGG_OPUS_FIREFOX").decode("ascii"),
+                        }
+                        await client_ws.send(json.dumps(payload))
+                        for _ in range(5):
+                            raw = await asyncio.wait_for(client_ws.recv(), timeout=10.0)
+                            ev = json.loads(raw)
+                            ws_events.append(ev)
+                            if ev.get("type") in ("reply", "error"):
+                                break
+                    return http_status, cfg, ws_events
+                finally:
+                    stop_event.set()
+                    await asyncio.wait_for(srv_task, timeout=15.0)
+
+            http_status, cfg, ws_events = asyncio.run(_run_smoke())
+
+        self.assertEqual(http_status, 200)
+        self.assertGreater(cfg["ws_port"], 0)
+        replies = [e for e in ws_events if e["type"] == "reply"]
+        self.assertEqual(len(replies), 1)
+        self.assertEqual(replies[0]["text"], "Ок, Firefox OGG принят.")
+        sent_part = fake_client.recorded_calls[0]["contents"][-1].parts[0]
+        self.assertEqual(sent_part.inline_data.mime_type, "audio/ogg")
 
 
 if __name__ == "__main__":

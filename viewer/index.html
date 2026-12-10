@@ -433,8 +433,18 @@
     // WebSocket connection
     let ws = null;
     let wsPort = Number(window.location.port || 8765) + 1;
+    let reconnectTimer = null;
+
+    function scheduleReconnect() {
+      if (reconnectTimer !== null) return;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        connectWS();
+      }, 2000);
+    }
 
     async function connectWS() {
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
       try {
         const cfgResp = await fetch("/config.json", { cache: "no-store" });
         if (cfgResp.ok) {
@@ -449,10 +459,15 @@
         wsBadge.textContent = `WS: 127.0.0.1:${wsPort}`;
         wsBadge.className = "pill ok";
       };
+      ws.onerror = () => {
+        wsBadge.textContent = `WS: error (:${wsPort})`;
+        wsBadge.className = "pill err";
+      };
       ws.onclose = () => {
         wsBadge.textContent = "WS: reconnecting...";
         wsBadge.className = "pill warn";
-        setTimeout(connectWS, 2000);
+        ws = null;
+        scheduleReconnect();
       };
       ws.onmessage = (ev) => {
         let msg;
@@ -504,17 +519,22 @@
       if (isRecording || !ws || ws.readyState !== WebSocket.OPEN) return;
       try {
         activeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const preferredMime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-          ? "audio/webm;codecs=opus"
-          : (MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "");
+        const mimeCandidates = [
+          "audio/webm;codecs=opus",
+          "audio/ogg;codecs=opus",
+          "audio/webm",
+          "audio/ogg",
+        ];
+        const preferredMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
         mediaRecorder = preferredMime
           ? new MediaRecorder(activeStream, { mimeType: preferredMime })
           : new MediaRecorder(activeStream);
         audioChunks = [];
         mediaRecorder.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) audioChunks.push(ev.data); };
         mediaRecorder.onstop = async () => {
-          const mime = (mediaRecorder && mediaRecorder.mimeType) || "audio/webm";
-          const blob = new Blob(audioChunks, { type: mime });
+          const rawMime = (mediaRecorder && mediaRecorder.mimeType) || preferredMime || "audio/webm";
+          const cleanMime = rawMime.split(";")[0].trim().toLowerCase() || "audio/webm";
+          const blob = new Blob(audioChunks, { type: cleanMime });
           if (activeStream) activeStream.getTracks().forEach((t) => t.stop());
           activeStream = null;
           if (blob.size < 200) return;
@@ -527,9 +547,9 @@
             reader.onerror = reject;
             reader.readAsDataURL(blob);
           });
-          addFeed("user", `[Голос ${(blob.size / 1024).toFixed(1)} KB]`);
+          addFeed("user", `[Голос ${(blob.size / 1024).toFixed(1)} KB, ${cleanMime}]`);
           if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: "audio", mime: mime.split(";")[0], data_b64: b64 }));
+            ws.send(JSON.stringify({ type: "audio", mime: cleanMime, data_b64: b64 }));
           }
         };
         mediaRecorder.start();
@@ -551,10 +571,16 @@
       if (mediaRecorder && mediaRecorder.state !== "inactive") mediaRecorder.stop();
     }
 
+    function isEditableElement(el) {
+      if (!el) return false;
+      const tag = (el.tagName || "").toUpperCase();
+      return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || Boolean(el.isContentEditable);
+    }
+
     pttBtn.addEventListener("pointerdown", (e) => { e.preventDefault(); startRecording(); });
     window.addEventListener("pointerup", stopRecording);
     window.addEventListener("keydown", (e) => {
-      if (e.code === "Space" && !e.repeat && document.activeElement !== textInput) {
+      if (e.code === "Space" && !e.repeat && !isEditableElement(document.activeElement)) {
         e.preventDefault();
         startRecording();
       }

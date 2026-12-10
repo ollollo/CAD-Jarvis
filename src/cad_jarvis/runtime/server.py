@@ -11,6 +11,7 @@ import logging
 import os
 import sys
 import threading
+import traceback
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -19,7 +20,7 @@ from urllib.parse import urlsplit
 
 import websockets.asyncio.server as ws_server
 
-from cad_jarvis.runtime.agent_loop import CadAgentLoop, load_local_dotenv
+from cad_jarvis.runtime.agent_loop import CadAgentLoop, load_local_dotenv, normalize_audio_mime
 from cad_jarvis.runtime.mcp_bridge import McpStdioBridge
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -29,6 +30,16 @@ _ALLOWED_AUDIO_MIMES = frozenset({"audio/webm", "audio/wav", "audio/x-wav", "aud
 _MAX_AUDIO_BYTES = 6 * 1024 * 1024  # 6 MB decoded audio cap
 
 logger = logging.getLogger("cad_jarvis.runtime.server")
+
+
+class _ReuseThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def _log_console(msg: str, *, err: bool = False) -> None:
+    stream = sys.stderr if err else sys.stdout
+    print(f"[CAD-Jarvis] {msg}", file=stream, flush=True)
 
 
 def resolve_latest_stl(workspace_dir: Path) -> Path | None:
@@ -125,7 +136,7 @@ async def handle_ws_message(
             return
         text_arg = raw_text.strip()
     elif msg_type == "audio":
-        raw_mime = str(payload.get("mime") or "audio/webm").split(";", 1)[0].strip().lower()
+        raw_mime = normalize_audio_mime(payload.get("mime"))
         if raw_mime not in _ALLOWED_AUDIO_MIMES:
             await send_json({"type": "error", "message": f"Unsupported audio mime type: {raw_mime}"})
             return
@@ -179,28 +190,27 @@ async def run_runtime_server(
     ws_port: int | None = None,
     workspace_dir: Path | None = None,
     viewer_html: Path | None = None,
+    stop_event: asyncio.Event | None = None,
+    on_ready: Callable[[int, int], None] | None = None,
+    genai_client: Any | None = None,
 ) -> None:
-    """Start localhost HTTP viewer + WebSocket HUD bridge + stdio MCP backend."""
-    ws_port_eff = ws_port if ws_port is not None else http_port + 1
+    """Start stdio MCP bridge, WebSocket server (main asyncio loop), and daemon HTTP viewer."""
+    ws_port_eff = ws_port if ws_port is not None else (0 if http_port == 0 else http_port + 1)
     ws_dir = (workspace_dir or _DEFAULT_WORKSPACE).resolve()
     html_path = viewer_html or _DEFAULT_VIEWER_HTML
     turn_lock = asyncio.Lock()
     clients: set[Any] = set()
 
+    _log_console("Connecting to local MCP stdio server (cad_jarvis.mcp_server.server)...")
     async with McpStdioBridge(workspace_dir=ws_dir) as bridge:
-        agent_loop = CadAgentLoop(bridge, workspace_dir=ws_dir)
-        handler_cls = _make_http_handler(
-            viewer_html=html_path,
-            workspace_dir=ws_dir,
-            ws_port=ws_port_eff,
-            metrics_getter=lambda: agent_loop.latest_metrics,
-        )
-        httpd = ThreadingHTTPServer(("127.0.0.1", http_port), handler_cls)
-        http_thread = threading.Thread(target=httpd.serve_forever, name="cad-jarvis-http", daemon=True)
-        http_thread.start()
+        tools = await bridge.list_tools()
+        _log_console(f"MCP connected: {len(tools)} tools ready.")
+        agent_loop = CadAgentLoop(bridge, genai_client=genai_client, workspace_dir=ws_dir)
 
         async def _ws_handler(websocket: Any) -> None:
             clients.add(websocket)
+            peer = getattr(websocket, "remote_address", "client")
+            _log_console(f"WS connected: {peer} (active={len(clients)})")
 
             async def _send(event: dict[str, Any]) -> None:
                 raw = json.dumps(event, ensure_ascii=False)
@@ -215,30 +225,50 @@ async def run_runtime_server(
                         await _send({"type": "error", "message": "Binary WebSocket frames are not supported; send JSON."})
                         continue
                     await handle_ws_message(message, agent_loop, _send, turn_lock=turn_lock)
+            except Exception as exc:
+                _log_console(f"WS handler error ({peer}): {exc}", err=True)
             finally:
                 clients.discard(websocket)
+                _log_console(f"WS disconnected: {peer} (active={len(clients)})")
 
-        api_status = "configured" if os.environ.get("GEMINI_API_KEY") else "MISSING"
-        print(
-            f"[CAD-Jarvis] Ready on http://127.0.0.1:{http_port} (WS ws://127.0.0.1:{ws_port_eff})\n"
-            f"[CAD-Jarvis] Model: {agent_loop.model} | GEMINI_API_KEY: {api_status} | Press Ctrl+C to stop.",
-            flush=True,
-        )
-        try:
-            async with ws_server.serve(
-                _ws_handler,
-                "127.0.0.1",
-                ws_port_eff,
-                max_size=10 * 1024 * 1024,
-            ):
-                await asyncio.Future()
-        finally:
-            httpd.shutdown()
-            httpd.server_close()
+        # Bind WebSocket server FIRST so port is guaranteed open before HTTP viewer serves HTML.
+        async with ws_server.serve(
+            _ws_handler,
+            "127.0.0.1",
+            ws_port_eff,
+            max_size=10 * 1024 * 1024,
+        ) as ws_srv:
+            actual_ws_port = int(ws_srv.sockets[0].getsockname()[1])
+            handler_cls = _make_http_handler(
+                viewer_html=html_path,
+                workspace_dir=ws_dir,
+                ws_port=actual_ws_port,
+                metrics_getter=lambda: agent_loop.latest_metrics,
+            )
+            httpd = _ReuseThreadingHTTPServer(("127.0.0.1", http_port), handler_cls)
+            actual_http_port = int(httpd.server_address[1])
+            http_thread = threading.Thread(target=httpd.serve_forever, name="cad-jarvis-http", daemon=True)
+            http_thread.start()
+
+            api_status = "set" if (os.environ.get("GEMINI_API_KEY") or "").strip() else "missing"
+            _log_console(f"WebSocket listening on ws://127.0.0.1:{actual_ws_port}")
+            _log_console(f"HTTP viewer listening on http://127.0.0.1:{actual_http_port}")
+            _log_console(f"Model: {agent_loop.model} | GEMINI_API_KEY: {api_status} | Press Ctrl+C to stop.")
+            if on_ready is not None:
+                on_ready(actual_http_port, actual_ws_port)
+            try:
+                if stop_event is not None:
+                    await stop_event.wait()
+                else:
+                    await asyncio.Future()
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
 
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s", stream=sys.stderr)
+    _log_console("Starting CAD-Jarvis autonomous runtime...")
     load_local_dotenv()
     raw_port = (os.environ.get("CAD_JARVIS_PORT") or "8765").strip()
     try:
@@ -249,8 +279,13 @@ def main() -> int:
         asyncio.run(run_runtime_server(http_port=http_port))
         return 0
     except KeyboardInterrupt:
-        print("\n[CAD-Jarvis] Stopped.", flush=True)
+        _log_console("Stopped by user.")
         return 0
+    except Exception as exc:
+        _log_console(f"Fatal runtime error: {exc}", err=True)
+        traceback.print_exc(file=sys.stderr)
+        sys.stderr.flush()
+        return 1
 
 
 if __name__ == "__main__":

@@ -54,18 +54,30 @@ def load_local_dotenv(env_path: Path | None = None) -> None:
     if not target.is_file():
         return
     try:
-        raw_lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+        raw_lines = target.read_text(encoding="utf-8-sig", errors="replace").splitlines()
     except OSError:
         return
     for raw in raw_lines:
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
+        if line.startswith("export "):
+            line = line[7:].strip()
         key, value = line.split("=", 1)
         key = key.strip()
-        value = value.strip().strip('"').strip("'")
+        value = value.strip()
+        if value and value[0] in ('"', "'") and value[-1] == value[0] and len(value) >= 2:
+            value = value[1:-1]
+        elif " #" in value:
+            value = value.split(" #", 1)[0].strip()
         if key and value and not os.environ.get(key):
             os.environ[key] = value
+
+
+def normalize_audio_mime(mime: str | None) -> str:
+    """Strip `;codecs=...` parameters so Gemini receives a clean audio MIME type."""
+    base = str(mime or "audio/webm").split(";", 1)[0].strip().lower()
+    return base or "audio/webm"
 
 
 def load_system_prompt(prompt_path: Path | None = None) -> str:
@@ -190,7 +202,8 @@ class CadAgentLoop:
         """Execute a complete multimodal CAD turn with tool execution and Vision Loop."""
         user_parts: list[types.Part] = []
         if audio_bytes:
-            user_parts.append(types.Part.from_bytes(data=audio_bytes, mime_type=audio_mime))
+            clean_mime = normalize_audio_mime(audio_mime)
+            user_parts.append(types.Part.from_bytes(data=audio_bytes, mime_type=clean_mime))
             user_parts.append(
                 types.Part.from_text(
                     text=text.strip() if text and text.strip() else "Выполни голосовую инженерную команду по правилам CAD-Jarvis."
