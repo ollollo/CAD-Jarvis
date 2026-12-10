@@ -21,7 +21,7 @@
 | :--- | :--- | :--- | :--- |
 | **Contour A (Dev & Governance)** | Repository engineering, verification, ADR memory, adapter sync. **Closed during production CAD sessions** to preserve RAM. | Google Antigravity + `project-seed` (`AGENTS.md`, `.seed/`, `.agents/skills/`, `.agents/tools/`) | Active (Stage 1) |
 | **Contour B (Runtime Reasoning & Voice)** | Interactive CAD dialog, Push-to-Talk voice input, Vision Loop inspection of rendered views. | Runtime LLM + dedicated system prompt `prompts/cad_system.md` + PTT audio bridge | Planned |
-| **Contour C (Geometry & Tooling Engine)** | Parametric `.scad` compilation, mesh validation, multi-angle preview rendering. Evolves from Code-Mode CLI to local MCP server. | OpenSCAD Development Snapshot (`openscad.com --backend=manifold`) + `BOSL2`; Stage 2 Code-Mode stdlib CLI (`.agents/tools/scad_probe.py`); later local Python MCP server (`src/cad_jarvis/` with `Pillow`/`trimesh`) | Active (Stage 2: `scad_probe.py` CLI & benchmark verified) |
+| **Contour C (Geometry & Tooling Engine)** | Parametric `.scad` compilation, mesh validation, multi-angle preview rendering. Evolves from Code-Mode CLI to local MCP server. | OpenSCAD Development Snapshot (`openscad.com --backend=manifold`) + `BOSL2`; Stage 2 Code-Mode stdlib CLI (`.agents/tools/scad_probe.py`); Stage 3 lightweight Python core (`src/cad_jarvis/` with pure-stdlib STL audit + `Pillow` 4-view Vision Loop); Stage 4 local MCP server | Active (Stage 3: `src/cad_jarvis/` core & 4-view benchmark verified) |
 | **Contour D (Visualization)** | Lightweight live 3D model inspection and camera telemetry without heavy desktop CAD GUIs. | Thin browser-based STL viewer (`Three.js` + `WebSocket`) | Planned |
 
 ### Current Repository Components
@@ -32,9 +32,10 @@
 | Agent Skills & Code-Mode CLI | On-demand skills (`project-memory`, `capability-forge`) and `--describe` stdlib CLI tools (`repo_inspect.py`, `scad_probe.py`) | `.agents/` |
 | Architecture & ADR Memory | System design documentation and numbered decision records | `docs/` |
 | Stdlib Verification Tests | Cross-platform stdlib `unittest` suites for seed invariants and `scad_probe.py` | `tests/` |
-| Application Runtime *(planned)* | Local Python MCP server, OpenSCAD runner, Vision Loop (`Pillow`/`trimesh`), Three.js viewer bridge | `src/cad_jarvis/` *(not yet created)* |
+| Application Runtime Core | Headless OpenSCAD runner, pure-stdlib binary STL auditor, `import("model.stl")` 4-view `Pillow` Vision Loop (`1024×1024`), confined workspace snapshot store | `src/cad_jarvis/` (Stage 3 active) |
+| Application Test Suite | `unittest` unit & live integration tests for `src/cad_jarvis/` (executed inside `.venv` with `Pillow`) | `tests_app/` (Stage 3 active) |
 | Runtime Prompts *(planned)* | Contour B CAD system prompt separated from Contour A `AGENTS.md` | `prompts/cad_system.md` *(not yet created)* |
-| 3D Modeling Workspace *(local)* | Reference parametric examples (`workspace/examples/bench_enclosure.scad`), rollback snapshots, and gitignored `workspace/build/` artifacts | `workspace/` *(examples tracked; builds gitignored)* |
+| 3D Modeling Workspace *(local)* | Reference parametric examples (`workspace/examples/bench_enclosure.scad`), gitignored rollback snapshots (`workspace/.snapshots/`), and gitignored `workspace/build/` artifacts | `workspace/` *(examples tracked; builds & snapshots gitignored)* |
 
 ## 3. Dependency Boundary & Data Flow
 
@@ -44,19 +45,22 @@
   - `.agents/tools/`
   - `tests/`
 - **Application runtime zone** (outside `verify.py` AST scan, isolated in `.venv/`):
-  - `src/cad_jarvis/` — permitted to use third-party Python packages (`Pillow`, `trimesh`, WebSocket/MCP libraries) once Stage 3+ begins.
+  - `src/cad_jarvis/` and `tests_app/` — minimal dependency footprint: **only `Pillow` (`PIL`)** installed via binary wheel (`--only-binary=:all:`). `trimesh`, `numpy`, and `scipy` are intentionally excluded in favor of a pure-stdlib single-pass `struct` binary STL auditor (`mesh_audit.py`), keeping peak Python process memory at `~35 MB`.
 
 ### Target Runtime Data Flow (Contours B -> C -> D)
 1. User issues a parametric design request (text or Push-to-Talk voice) to Contour B (`prompts/cad_system.md`).
-2. Contour B emits/updates parametric OpenSCAD (`BOSL2`) code in `workspace/` and invokes Contour C.
-3. Contour C runs `openscad.com --backend=manifold` with explicit timeout to produce temporary artifacts in `workspace/build/` (`*.stl`, `*.3mf`, preview PNGs), validates mesh integrity (`trimesh` in later stages), and returns structured diagnostics.
-4. Contour D (Three.js + WebSocket) reloads the rendered STL in the browser; rendered preview images feed back into Contour B's Vision Loop for geometry verification.
+2. Contour B emits/updates parametric OpenSCAD (`BOSL2`) code in `workspace/` (guarded by `workspace_store.py` with path confinement and 20-snapshot ring-buffer rollback) and invokes Contour C.
+3. Contour C runs `openscad.com --backend=manifold` once to compile a binary STL in `workspace/build/`, validates mesh integrity via `audit_binary_stl()` (watertightness, edges, volume, connected shells, bounding box), renders 4 orthographic views (`512×512`) in parallel via a minimal `import("<posix_stl_path>")` proxy (`assembly` or Y-center `cutaway`), and stitches a `1024×1024` Vision Loop grid via `Pillow`.
+4. Contour D (Three.js + WebSocket) reloads the rendered STL in the browser; rendered preview grids feed back into Contour B's Vision Loop for geometry verification.
 
-### Windows 11 Host Notes (Verified in Stage 2)
-- `openscad.com` (OpenSCAD Nightly `2026.12.08`, Manifold `3.5.5`) is installed at `C:\Program Files\OpenSCAD (Nightly)\openscad.com` and resolved via `PATH` (`scad_probe.py` priority: `OPENSCAD_BIN` -> `PATH` -> default Windows Nightly path; `openscad.exe` is rejected).
-- `BOSL2` remains at `%USERPROFILE%\OneDrive\Документы\OpenSCAD\libraries\BOSL2` and resolves **natively** without setting `OPENSCADPATH` in OpenSCAD `2026.12.08`; `scad_probe.py` also provides automatic fallback discovery and Windows 8.3 short-path (`GetShortPathNameW`) support.
-- OpenSCAD `2026.12.08` requires repeated `--summary=geometry --summary=bounding-box` flags (comma-separated yields `null` in `--summary-file`) and emits `WARNING:`/`ERROR:` diagnostics on `stdout` under Windows `openscad.com`.
-- **Verified i5-10210U Benchmark (`workspace/examples/bench_enclosure.scad`, 80×50×24 mm, 2,206 facets, 1,097 vertices, `simple: true`):** `env-check` `885.77 ms`, cold `compile` `1053.38 ms`, warm `compile` `993.13 ms` (binary STL `110,384 B`), `render --view iso` (`512x512`) `1213.71 ms` (PNG `73,897 B`).
+### Windows 11 Host Notes (Verified in Stages 2 & 3)
+- `openscad.com` (OpenSCAD Nightly `2026.12.08`, Manifold `3.5.5`) is installed at `C:\Program Files\OpenSCAD (Nightly)\openscad.com` and resolved via `PATH` (`OPENSCAD_BIN` -> `PATH` -> default Windows Nightly path; `openscad.exe` is rejected).
+- `BOSL2` remains at `%USERPROFILE%\OneDrive\Документы\OpenSCAD\libraries\BOSL2` and resolves **natively** without setting `OPENSCADPATH` in OpenSCAD `2026.12.08`, with automatic fallback discovery and Windows 8.3 short-path (`GetShortPathNameW`) support.
+- OpenSCAD `2026.12.08` requires repeated `--summary=geometry --summary=bounding-box` flags, emits `WARNING:`/`ERROR:` on `stdout` under Windows `openscad.com`, and requires POSIX slashes (`Path.as_posix()`) inside generated `import("...")` `.scad` proxies.
+- **Verified i5-10210U Stage 3 Benchmark (`workspace/examples/bench_enclosure.scad`, 80×50×24 mm, 2,206 triangles, `29.8731 cm³`, `shell_count=1`, `is_watertight=True`):**
+  - `assembly` (`import(stl)`, `max_workers=2`): compile `1007.75 ms`, 4-view render `722.23 ms`, stitch `94.95 ms`, total `2005.09 ms` (**3.67× faster** than `2647.04 ms` for 4 direct `.scad` renders).
+  - `cutaway` (`import(stl)` + Y-plane `difference()`, `max_workers=2`): compile `941.51 ms`, 4-view render `698.83 ms`, stitch `45.49 ms`, total `1888.77 ms` (**3.79× faster**).
+  - Peak Python process RAM: `35.21 MB` working set (`GetProcessMemoryInfo`), `1.58 MB` Python heap (`tracemalloc`).
 
 ## 4. Version Control Strategy
 
@@ -80,3 +84,4 @@
 - [000-template.md](decisions/000-template.md) — ADR template
 - [001-initial-stack.md](decisions/001-initial-stack.md) — Initial CAD engine, tooling progression, prompt separation, and version control boundaries
 - [002-scad-probe-cli-and-bosl2-benchmark.md](decisions/002-scad-probe-cli-and-bosl2-benchmark.md) — Stage 2 `scad_probe.py` Code-Mode CLI contract, OpenSCAD Nightly quirks, native OneDrive `BOSL2` resolution, and i5-10210U benchmark
+- [003-cad-core-lightweight-audit.md](decisions/003-cad-core-lightweight-audit.md) — Stage 3 lightweight `src/cad_jarvis/` core, pure-stdlib binary STL auditor (dropping `trimesh`/`numpy`), `import("model.stl")` 4-view Vision Loop speedup, and `tests/` vs `tests_app/` boundary

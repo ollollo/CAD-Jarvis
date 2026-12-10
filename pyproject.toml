@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cad-jarvis"
+version = "0.1.0"
+description = "Lightweight parametric CAD core with pure-stdlib STL audit and 4-view Vision Loop grid."
+requires-python = ">=3.11"
+dependencies = [
+    "pillow",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
