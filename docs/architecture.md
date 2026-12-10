@@ -21,7 +21,7 @@
 | :--- | :--- | :--- | :--- |
 | **Contour A (Dev & Governance)** | Repository engineering, verification, ADR memory, adapter sync. **Closed during production CAD sessions** to preserve RAM. | Google Antigravity + `project-seed` (`AGENTS.md`, `.seed/`, `.agents/skills/`, `.agents/tools/`) | Active (Stage 1) |
 | **Contour B (Runtime Reasoning & Voice)** | Interactive CAD dialog, Push-to-Talk voice input, Vision Loop inspection of rendered views. | Runtime LLM + dedicated system prompt `prompts/cad_system.md` + PTT audio bridge | Planned |
-| **Contour C (Geometry & Tooling Engine)** | Parametric `.scad` compilation, mesh validation, multi-angle preview rendering. Evolves from Code-Mode CLI to local MCP server. | OpenSCAD Development Snapshot (`openscad.com --backend=manifold`) + `BOSL2`; Stage 2 Code-Mode stdlib CLI (`.agents/tools/`); later local Python MCP server (`src/cad_jarvis/` with `Pillow`/`trimesh`) | Planned (OpenSCAD Nightly & `BOSL2` audited on host) |
+| **Contour C (Geometry & Tooling Engine)** | Parametric `.scad` compilation, mesh validation, multi-angle preview rendering. Evolves from Code-Mode CLI to local MCP server. | OpenSCAD Development Snapshot (`openscad.com --backend=manifold`) + `BOSL2`; Stage 2 Code-Mode stdlib CLI (`.agents/tools/scad_probe.py`); later local Python MCP server (`src/cad_jarvis/` with `Pillow`/`trimesh`) | Active (Stage 2: `scad_probe.py` CLI & benchmark verified) |
 | **Contour D (Visualization)** | Lightweight live 3D model inspection and camera telemetry without heavy desktop CAD GUIs. | Thin browser-based STL viewer (`Three.js` + `WebSocket`) | Planned |
 
 ### Current Repository Components
@@ -29,12 +29,12 @@
 | Component | Responsibility | Location |
 | :--- | :--- | :--- |
 | Seed Engine & Policies | Hydration, adapter sync, AST/security verification, HITL policy | `.seed/` |
-| Agent Skills & Code-Mode CLI | On-demand skills (`project-memory`, `capability-forge`) and `--describe` stdlib CLI tools | `.agents/` |
+| Agent Skills & Code-Mode CLI | On-demand skills (`project-memory`, `capability-forge`) and `--describe` stdlib CLI tools (`repo_inspect.py`, `scad_probe.py`) | `.agents/` |
 | Architecture & ADR Memory | System design documentation and numbered decision records | `docs/` |
-| Stdlib Verification Tests | Unit tests for seed invariants and future CLI contracts | `tests/` |
+| Stdlib Verification Tests | Cross-platform stdlib `unittest` suites for seed invariants and `scad_probe.py` | `tests/` |
 | Application Runtime *(planned)* | Local Python MCP server, OpenSCAD runner, Vision Loop (`Pillow`/`trimesh`), Three.js viewer bridge | `src/cad_jarvis/` *(not yet created)* |
 | Runtime Prompts *(planned)* | Contour B CAD system prompt separated from Contour A `AGENTS.md` | `prompts/cad_system.md` *(not yet created)* |
-| 3D Modeling Workspace *(local)* | Local `.scad` scenes, rollback snapshots, and gitignored `workspace/build/` renders | `workspace/` *(local, builds gitignored)* |
+| 3D Modeling Workspace *(local)* | Reference parametric examples (`workspace/examples/bench_enclosure.scad`), rollback snapshots, and gitignored `workspace/build/` artifacts | `workspace/` *(examples tracked; builds gitignored)* |
 
 ## 3. Dependency Boundary & Data Flow
 
@@ -52,9 +52,11 @@
 3. Contour C runs `openscad.com --backend=manifold` with explicit timeout to produce temporary artifacts in `workspace/build/` (`*.stl`, `*.3mf`, preview PNGs), validates mesh integrity (`trimesh` in later stages), and returns structured diagnostics.
 4. Contour D (Three.js + WebSocket) reloads the rendered STL in the browser; rendered preview images feed back into Contour B's Vision Loop for geometry verification.
 
-### Windows 11 Host Notes (Audited)
-- `openscad.com` (OpenSCAD Nightly `2026.12.08` with `Manifold` backend) is installed at `C:\Program Files\OpenSCAD (Nightly)\openscad.com`, but is not yet added to `PATH`.
-- `BOSL2` is present in the OneDrive-redirected Documents path (`%USERPROFILE%\OneDrive\Документы\OpenSCAD\libraries\BOSL2`). Stage 2 tooling must handle explicit executable discovery and `OPENSCADPATH` resolution safely.
+### Windows 11 Host Notes (Verified in Stage 2)
+- `openscad.com` (OpenSCAD Nightly `2026.12.08`, Manifold `3.5.5`) is installed at `C:\Program Files\OpenSCAD (Nightly)\openscad.com` and resolved via `PATH` (`scad_probe.py` priority: `OPENSCAD_BIN` -> `PATH` -> default Windows Nightly path; `openscad.exe` is rejected).
+- `BOSL2` remains at `%USERPROFILE%\OneDrive\Документы\OpenSCAD\libraries\BOSL2` and resolves **natively** without setting `OPENSCADPATH` in OpenSCAD `2026.12.08`; `scad_probe.py` also provides automatic fallback discovery and Windows 8.3 short-path (`GetShortPathNameW`) support.
+- OpenSCAD `2026.12.08` requires repeated `--summary=geometry --summary=bounding-box` flags (comma-separated yields `null` in `--summary-file`) and emits `WARNING:`/`ERROR:` diagnostics on `stdout` under Windows `openscad.com`.
+- **Verified i5-10210U Benchmark (`workspace/examples/bench_enclosure.scad`, 80×50×24 mm, 2,206 facets, 1,097 vertices, `simple: true`):** `env-check` `885.77 ms`, cold `compile` `1053.38 ms`, warm `compile` `993.13 ms` (binary STL `110,384 B`), `render --view iso` (`512x512`) `1213.71 ms` (PNG `73,897 B`).
 
 ## 4. Version Control Strategy
 
@@ -77,3 +79,4 @@
 
 - [000-template.md](decisions/000-template.md) — ADR template
 - [001-initial-stack.md](decisions/001-initial-stack.md) — Initial CAD engine, tooling progression, prompt separation, and version control boundaries
+- [002-scad-probe-cli-and-bosl2-benchmark.md](decisions/002-scad-probe-cli-and-bosl2-benchmark.md) — Stage 2 `scad_probe.py` Code-Mode CLI contract, OpenSCAD Nightly quirks, native OneDrive `BOSL2` resolution, and i5-10210U benchmark
