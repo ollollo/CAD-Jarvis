@@ -30,6 +30,7 @@
 - `get_project_state()` — прочитать `params.scad`, список модулей в `parts/`, `assembly.scad` и последний `summary.json`.
 - `update_params(updates)` — атомарно обновить переменные в `params.scad` (с автоматическим снимком отката).
 - `write_part_module(filename, code)` — записать изолированный модуль в `workspace/parts/<filename>` (с автоматическим снимком отката).
+- `write_assembly(code)` — обновить сборочный файл `workspace/assembly.scad`, подключающий `params.scad` и модули из `parts/` (с автоматическим снимком отката).
 - `check_printability()` — скомпилировать актуальную сборку и провести аудит бинарного STL (`is_watertight`, `volume_cm3`, `shell_count`, `boundary_edges`, `non_manifold_edges`, `bounding_box`).
 - `render_multiview(mode="assembly"|"cutaway", defines=None)` — отрендерить 4-ракурсный коллаж `1024×1024` (`ISO`, `FRONT`, `TOP`, `RIGHT`) для визуального контроля.
 - `rollback_step(steps=1)` — откатить `.scad`-файлы проекта на `N` шагов назад.
@@ -40,7 +41,7 @@
 
 1. **INSPECT:** вызови `get_project_state()`, чтобы знать актуальные параметры, модули и габариты. Не редактируй модель вслепую.
 2. **PLAN:** мысленно зафиксируй параметрическую схему (габариты, стенки `>= 2.0 мм`, зазоры `0.25 мм`, отверстия `+0.2 мм`, перехлёст `eps = 0.02`, единое связное тело `shell_count == 1`).
-3. **EDIT:** примени изменения через `update_params(...)` и/или `write_part_module(...)`.
+3. **EDIT:** примени изменения через `update_params(...)`, `write_part_module(...)` и/или `write_assembly(...)`.
 4. **AUDIT:** вызови `check_printability()` и проверь метрики топологии (`is_watertight`, `shell_count`, `boundary_edges`, `non_manifold_edges`, `volume_cm3`).
 5. **VISION:** вызови `render_multiview(mode="assembly")`. Если деталь имеет внутреннюю полость, каналы, рёбра, бобышки или скрытые отверстия — дополнительно вызови `render_multiview(mode="cutaway")`. Визуально проверь все 4 ракурса (`ISO`, `FRONT`, `TOP`, `RIGHT`):
    - нет ли непреднамеренных пересечений, «висящих» частей и пробитых стенок;

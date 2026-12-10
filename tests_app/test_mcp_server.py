@@ -27,6 +27,7 @@ EXPECTED_TOOLS = {
     "get_project_state",
     "update_params",
     "write_part_module",
+    "write_assembly",
     "render_multiview",
     "check_printability",
     "rollback_step",
@@ -67,12 +68,13 @@ class TestMcpServerTools(unittest.TestCase):
 
         by_name = {t.name: t for t in tools}
         self.assertEqual(set(by_name.keys()), EXPECTED_TOOLS)
-        self.assertEqual(len(tools), 7)
+        self.assertEqual(len(tools), 8)
 
         self.assertEqual(
             by_name["write_part_module"].input_schema["properties"]["filename"]["pattern"],
             r"^[a-z0-9_]+\.scad$",
         )
+        self.assertEqual(by_name["write_assembly"].input_schema["properties"]["code"]["minLength"], 1)
         self.assertEqual(
             by_name["render_multiview"].input_schema["properties"]["mode"]["enum"],
             ["assembly", "cutaway"],
@@ -115,9 +117,24 @@ class TestMcpServerTools(unittest.TestCase):
                     server.call_tool("write_part_module", {"filename": "../escape.scad", "code": "cube(1);"})
                 )
 
-            rb = _call_json(server, "rollback_step", {"steps": 1})
+            asm_code = "include <BOSL2/std.scad>\ninclude <params.scad>\nuse <parts/bracket_base.scad>\nbracket_base();\n"
+            asm_ok = _call_json(server, "write_assembly", {"code": asm_code})
+            self.assertTrue(asm_ok["ok"])
+            self.assertEqual(asm_ok["bytes_written"], len(asm_code.encode("utf-8")))
+            self.assertEqual(asm_ok["warnings"], [])
+            self.assertEqual(_call_json(server, "get_project_state")["assembly_text"], asm_code)
+
+            # Empty assembly rejected by Pydantic minLength=1; whitespace rejected by WorkspaceStore
+            with self.assertRaises(ToolError):
+                asyncio.run(server.call_tool("write_assembly", {"code": ""}))
+            asm_blank = _call_json(server, "write_assembly", {"code": "   \n"})
+            self.assertFalse(asm_blank["ok"])
+
+            rb = _call_json(server, "rollback_step", {"steps": 2})
             self.assertTrue(rb["ok"])
-            self.assertEqual(_call_json(server, "get_project_state")["parts"], [])
+            state_after = _call_json(server, "get_project_state")
+            self.assertEqual(state_after["parts"], [])
+            self.assertEqual(state_after["assembly_text"], state0["assembly_text"])
 
     def test_mocked_printability_multiview_and_manufacturing_export(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

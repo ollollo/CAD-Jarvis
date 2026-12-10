@@ -17,14 +17,15 @@ Key requirements and constraints:
 
 1. **Local Stdio MCP Server (`src/cad_jarvis/mcp_server/server.py`):**
    - Installed official `mcp 2.3.0` (`MCPServer` + Pydantic v2 JSON schemas) strictly via prebuilt wheels (`--only-binary=:all:`) into `.venv` (CPython `3.14.2`). Note: in `mcp 2.x`, `FastMCP` was renamed to `mcp.server.mcpserver.MCPServer`.
-   - Exposes exactly **7 strictly typed tools** over JSON-RPC 2.0 `stdio`:
+   - Exposes exactly **8 strictly typed tools** over JSON-RPC 2.0 `stdio`:
      1. `get_project_state()` — reads `params.scad`, `parts/*.scad`, `assembly.scad`, latest `summary.json`, snapshot count.
      2. `update_params(updates)` — atomic comment-preserving updates in `params.scad` with injection protection and pre-edit snapshot.
      3. `write_part_module(filename, code)` — writes `workspace/parts/<filename>` enforced by both Pydantic regex `^[a-z0-9_]+\.scad$` and `WorkspaceStore` path/symlink confinement.
-     4. `render_multiview(mode="assembly"|"cutaway", defines=None, include_base64=False)` — single-compile + POSIX `import()` proxy 4-view `1024×1024` Vision Loop grid in `workspace/build/` returning dimensions, audit metrics, local path, and optional base64 PNG.
-     5. `check_printability()` — compiles `workspace/assembly.scad` and runs `audit_binary_stl()` (`is_watertight`, `volume_cm3`, `shell_count`, `boundary_edges`, `non_manifold_edges`).
-     6. `rollback_step(steps=1)` — restores `.scad` state from the 20-snapshot ring buffer without touching `build/`.
-     7. `export_manufacturing(format="stl"|"3mf")` — exports slicer-ready geometry at `$fn = 64` into `workspace/build/`.
+     4. `write_assembly(code)` — writes `workspace/assembly.scad` strictly inside `workspace/` with non-empty validation and pre-edit snapshot.
+     5. `render_multiview(mode="assembly"|"cutaway", defines=None, include_base64=False)` — single-compile + POSIX `import()` proxy 4-view `1024×1024` Vision Loop grid in `workspace/build/` returning dimensions, audit metrics, local path, and optional base64 PNG.
+     6. `check_printability()` — compiles `workspace/assembly.scad` and runs `audit_binary_stl()` (`is_watertight`, `volume_cm3`, `shell_count`, `boundary_edges`, `non_manifold_edges`).
+     7. `rollback_step(steps=1)` — restores `.scad` state from the 20-snapshot ring buffer without touching `build/`.
+     8. `export_manufacturing(format="stl"|"3mf")` — exports slicer-ready geometry at `$fn = 64` into `workspace/build/`.
    - Invoked via `.venv/Scripts/python.exe -m cad_jarvis.mcp_server.server` with clean `sys.stderr` logging and zero `stdout` pollution.
 
 2. **SeeD Registration & Adapter Sync:**
@@ -46,7 +47,7 @@ Key requirements and constraints:
 ## Consequences
 
 - **Positive:**
-  - Any MCP-compatible runtime host (Antigravity or Stage 5 Contour B orchestrator) can now inspect, edit, validate, visually verify (`assembly` + `cutaway`), roll back, and export parametric 3D models through 7 deterministic, schema-validated tools.
+  - Any MCP-compatible runtime host (Antigravity or Stage 5 Contour B orchestrator) can now inspect, edit (`params.scad`, `parts/*.scad`, `assembly.scad`), validate, visually verify (`assembly` + `cutaway`), roll back, and export parametric 3D models through 8 deterministic, schema-validated tools.
   - All three verification gates (`verify.py` 12/12, stdlib `tests/`, and `.venv` `tests_app/` including live stdio JSON-RPC handshake) pass with exit code `0`.
 - **Negative / Trade-offs:**
   - `mcp 2.3.0` introduces transitive Python dependencies inside `.venv` (`pydantic`, `anyio`, `starlette`, `httpx2`, `pywin32`, etc.); all installed strictly from prebuilt wheels and isolated from the stdlib governance boundary.

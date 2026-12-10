@@ -161,6 +161,26 @@ def create_server(workspace_dir: str | Path | None = None, *, timeout: float = D
         }
 
     @mcp.tool(
+        name="write_assembly",
+        description="Write workspace/assembly.scad to assemble params and parts/*.scad with automatic rollback snapshot.",
+    )
+    def write_assembly(
+        code: Annotated[str, Field(min_length=1, description="OpenSCAD source code for workspace/assembly.scad (avoid minkowski()).")],
+    ) -> dict[str, Any]:
+        try:
+            target = store.write_assembly(code)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        warnings = ["Avoid minkowski() due to CPU/RAM spikes; prefer BOSL2 rounding/chamfer."] if "minkowski(" in code else []
+        return {
+            "ok": True,
+            "path": str(target),
+            "bytes_written": len(code.encode("utf-8")),
+            "snapshot_count": store.get_state().snapshot_count,
+            "warnings": warnings,
+        }
+
+    @mcp.tool(
         name="render_multiview",
         description="Compile workspace/assembly.scad once, render 4 orthographic views (assembly or cutaway), and stitch a 1024x1024 Vision Loop PNG in workspace/build/.",
     )

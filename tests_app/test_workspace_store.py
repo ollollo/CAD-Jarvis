@@ -116,6 +116,26 @@ class TestWorkspaceStore(unittest.TestCase):
             self.assertEqual(first_payload["reason"], "iter_7")
             self.assertEqual(last_payload["reason"], f"iter_{MAX_SNAPSHOTS + 6}")
 
+    def test_write_assembly_snapshots_validates_and_rolls_back(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = WorkspaceStore(Path(tmp) / "workspace")
+            store.init_workspace()
+            original_assembly = store.assembly_path.read_text(encoding="utf-8")
+
+            with self.assertRaises(ValueError):
+                store.write_assembly("   \n\t ")
+            self.assertEqual(store.get_state().snapshot_count, 0)
+
+            new_code = "include <BOSL2/std.scad>\ninclude <params.scad>\nuse <parts/lid.scad>\nlid();\n"
+            written = store.write_assembly(new_code)
+            self.assertEqual(written, store.assembly_path)
+            self.assertEqual(store.get_state().assembly_text, new_code)
+            self.assertEqual(store.get_state().snapshot_count, 1)
+
+            store.rollback(steps=1)
+            self.assertEqual(store.get_state().assembly_text, original_assembly)
+            self.assertEqual(store.get_state().snapshot_count, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
