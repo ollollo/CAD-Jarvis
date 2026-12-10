@@ -35,6 +35,13 @@
       "describe_flag": "--describe",
       "runtime": "python3",
       "source": "upstream"
+    },
+    {
+      "name": "scad-probe",
+      "path": ".agents/tools/scad_probe.py",
+      "describe_flag": "--describe",
+      "runtime": "python3",
+      "source": "project"
     }
   ],
   "mcp_servers": {},
