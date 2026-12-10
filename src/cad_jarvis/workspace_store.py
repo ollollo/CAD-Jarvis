@@ -252,6 +252,16 @@ class WorkspaceStore:
         target.write_text(code, encoding="utf-8")
         return target
 
+    def write_assembly(self, code: str) -> Path:
+        """Snapshot workspace and write workspace/assembly.scad strictly inside workspace/."""
+        if not isinstance(code, str) or not code.strip():
+            raise ValueError("Assembly code must be a non-empty string.")
+        target = self.assembly_path
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.create_snapshot("write_assembly")
+        target.write_text(code, encoding="utf-8")
+        return target
+
     def rollback(self, steps: int = 1) -> SnapshotInfo:
         """Restore .scad files from N snapshots back and trim newer snapshots."""
         if steps < 1:

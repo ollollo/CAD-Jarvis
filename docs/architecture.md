@@ -20,8 +20,8 @@
 | Contour | Role | Key Stack & Artifacts | Status |
 | :--- | :--- | :--- | :--- |
 | **Contour A (Dev & Governance)** | Repository engineering, verification, ADR memory, adapter sync. **Closed during production CAD sessions** to preserve RAM. | Google Antigravity + `project-seed` (`AGENTS.md`, `.seed/`, `.agents/skills/`, `.agents/tools/`) | Active (Stage 1) |
-| **Contour B (Runtime Reasoning & Voice)** | Interactive CAD dialog, Push-to-Talk voice input, Vision Loop inspection of rendered views. | Runtime LLM + dedicated system prompt `prompts/cad_system.md` + PTT audio bridge | Planned |
-| **Contour C (Geometry & Tooling Engine)** | Parametric `.scad` compilation, mesh validation, multi-angle preview rendering. Evolves from Code-Mode CLI to local MCP server. | OpenSCAD Development Snapshot (`openscad.com --backend=manifold`) + `BOSL2`; Stage 2 Code-Mode stdlib CLI (`.agents/tools/scad_probe.py`); Stage 3 lightweight Python core (`src/cad_jarvis/` with pure-stdlib STL audit + `Pillow` 4-view Vision Loop); Stage 4 local MCP server | Active (Stage 3: `src/cad_jarvis/` core & 4-view benchmark verified) |
+| **Contour B (Runtime Reasoning & Voice)** | Interactive CAD dialog, Push-to-Talk voice input, Vision Loop inspection of rendered views. | Runtime LLM + dedicated system prompt `prompts/cad_system.md` + PTT audio bridge | Partial (Stage 4: `prompts/cad_system.md` ready; voice bridge planned for Stage 5) |
+| **Contour C (Geometry & Tooling Engine)** | Parametric `.scad` compilation, mesh validation, multi-angle preview rendering. Evolves from Code-Mode CLI to local MCP server. | OpenSCAD Development Snapshot (`openscad.com --backend=manifold`) + `BOSL2`; Stage 2 Code-Mode stdlib CLI (`.agents/tools/scad_probe.py`); Stage 3 lightweight Python core (`src/cad_jarvis/`); Stage 4 local stdio MCP server (`src/cad_jarvis/mcp_server/server.py`, registered as `cad_jarvis_mcp`) | Active (Stage 4: `cad_jarvis_mcp` stdio server audited, registered & verified) |
 | **Contour D (Visualization)** | Lightweight live 3D model inspection and camera telemetry without heavy desktop CAD GUIs. | Thin browser-based STL viewer (`Three.js` + `WebSocket`) | Planned |
 
 ### Current Repository Components
@@ -32,9 +32,9 @@
 | Agent Skills & Code-Mode CLI | On-demand skills (`project-memory`, `capability-forge`) and `--describe` stdlib CLI tools (`repo_inspect.py`, `scad_probe.py`) | `.agents/` |
 | Architecture & ADR Memory | System design documentation and numbered decision records | `docs/` |
 | Stdlib Verification Tests | Cross-platform stdlib `unittest` suites for seed invariants and `scad_probe.py` | `tests/` |
-| Application Runtime Core | Headless OpenSCAD runner, pure-stdlib binary STL auditor, `import("model.stl")` 4-view `Pillow` Vision Loop (`1024×1024`), confined workspace snapshot store | `src/cad_jarvis/` (Stage 3 active) |
-| Application Test Suite | `unittest` unit & live integration tests for `src/cad_jarvis/` (executed inside `.venv` with `Pillow`) | `tests_app/` (Stage 3 active) |
-| Runtime Prompts *(planned)* | Contour B CAD system prompt separated from Contour A `AGENTS.md` | `prompts/cad_system.md` *(not yet created)* |
+| Application Runtime Core & MCP Server | Headless OpenSCAD runner, pure-stdlib binary STL auditor, `import("model.stl")` 4-view `Pillow` Vision Loop (`1024×1024`), confined workspace snapshot store, and 8-tool stdio MCP server (`cad_jarvis_mcp`) | `src/cad_jarvis/` & `src/cad_jarvis/mcp_server/` (Stages 3–4 active) |
+| Application Test Suite | `unittest` unit, mock, and live integration tests for `src/cad_jarvis/` and `cad_jarvis_mcp` (executed inside `.venv`) | `tests_app/` (Stages 3–4 active) |
+| Runtime Prompts | Contour B CAD system prompt separated from Contour A `AGENTS.md` | `prompts/cad_system.md` (Stage 4 active) |
 | 3D Modeling Workspace *(local)* | Reference parametric examples (`workspace/examples/bench_enclosure.scad`), gitignored rollback snapshots (`workspace/.snapshots/`), and gitignored `workspace/build/` artifacts | `workspace/` *(examples tracked; builds & snapshots gitignored)* |
 
 ## 3. Dependency Boundary & Data Flow
@@ -45,7 +45,7 @@
   - `.agents/tools/`
   - `tests/`
 - **Application runtime zone** (outside `verify.py` AST scan, isolated in `.venv/`):
-  - `src/cad_jarvis/` and `tests_app/` — minimal dependency footprint: **only `Pillow` (`PIL`)** installed via binary wheel (`--only-binary=:all:`). `trimesh`, `numpy`, and `scipy` are intentionally excluded in favor of a pure-stdlib single-pass `struct` binary STL auditor (`mesh_audit.py`), keeping peak Python process memory at `~35 MB`.
+  - `src/cad_jarvis/` and `tests_app/` — binary-wheel-only dependencies (`Pillow`, `mcp` SDK). `trimesh`, `numpy`, and `scipy` remain excluded in favor of the pure-stdlib single-pass `struct` binary STL auditor (`mesh_audit.py`).
 
 ### Target Runtime Data Flow (Contours B -> C -> D)
 1. User issues a parametric design request (text or Push-to-Talk voice) to Contour B (`prompts/cad_system.md`).
@@ -76,7 +76,7 @@
 
 - Secrets are supplied strictly via environment variables (documented in `.env.example`); `.env` is gitignored and never read or logged by agents.
 - Sandbox, approval, and capability policies live in `.seed/capabilities.json` and `.seed/policies/security.json`.
-- **Code Mode First:** `default_active_servers = 0`. No MCP server may be enabled without `capability-forge` audit and explicit HITL approval (`mcp_install`).
+- **Code Mode First & Audited MCP:** `default_active_servers = 1` (Stage 4 HITL-approved `cad_jarvis_mcp` stdio server, audited against `.agents/skills/capability-forge/audit-checklist.md`, `env_refs` only). Any additional MCP server requires a fresh `capability-forge` audit and explicit HITL approval (`mcp_install`).
 - **HITL Gates:** `destructive_shell`, `production_deploy`, `secret_access`, `mcp_install`, `external_network_mutation` (including `git push`).
 
 ## 6. Decision Log (ADR Index)
@@ -85,3 +85,4 @@
 - [001-initial-stack.md](decisions/001-initial-stack.md) — Initial CAD engine, tooling progression, prompt separation, and version control boundaries
 - [002-scad-probe-cli-and-bosl2-benchmark.md](decisions/002-scad-probe-cli-and-bosl2-benchmark.md) — Stage 2 `scad_probe.py` Code-Mode CLI contract, OpenSCAD Nightly quirks, native OneDrive `BOSL2` resolution, and i5-10210U benchmark
 - [003-cad-core-lightweight-audit.md](decisions/003-cad-core-lightweight-audit.md) — Stage 3 lightweight `src/cad_jarvis/` core, pure-stdlib binary STL auditor (dropping `trimesh`/`numpy`), `import("model.stl")` 4-view Vision Loop speedup, and `tests/` vs `tests_app/` boundary
+- [004-mcp-server-and-runtime-prompt.md](decisions/004-mcp-server-and-runtime-prompt.md) — Stage 4 local stdio MCP server (`cad_jarvis_mcp`, 8 typed tools), `capability-forge` audit & SeeD registration, and Contour B runtime prompt (`prompts/cad_system.md`)

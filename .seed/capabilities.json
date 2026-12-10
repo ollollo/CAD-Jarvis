@@ -44,7 +44,23 @@
       "source": "project"
     }
   ],
-  "mcp_servers": {},
+  "mcp_servers": {
+    "cad_jarvis_mcp": {
+      "enabled": true,
+      "transport": "stdio",
+      "command": ".venv/Scripts/python.exe",
+      "args": [
+        "-m",
+        "cad_jarvis.mcp_server.server"
+      ],
+      "env_refs": [
+        "OPENSCAD_BIN",
+        "OPENSCADPATH",
+        "CAD_JARVIS_WORKSPACE"
+      ],
+      "description": "Local stdio MCP server for CAD-Jarvis parametric OpenSCAD core (8 typed tools, confined to workspace/)."
+    }
+  },
   "harness_overrides": {
     "codex": {
       "config_file": ".codex/config.toml",

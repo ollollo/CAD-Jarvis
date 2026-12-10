@@ -71,19 +71,26 @@ class TestProjectSeedMatrix(unittest.TestCase):
                         ver = _run_py(work / ".seed" / "scripts" / "verify.py", "--root", str(work), cwd=work)
                         self.assertEqual(ver.returncode, 0, f"verify failed:\n{ver.stdout}\n{ver.stderr}")
 
+                        caps = json.loads((work / ".seed" / "capabilities.json").read_text(encoding="utf-8"))
+                        expected_mcps = {
+                            name
+                            for name, cfg in (caps.get("mcp_servers") or {}).items()
+                            if isinstance(cfg, dict) and cfg.get("enabled", True)
+                        }
+
                         # Harness-specific artifact assertions
                         if harness == "codex":
                             cfg_path = work / ".codex" / "config.toml"
                             self.assertTrue(cfg_path.is_file())
                             parsed = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
-                            self.assertEqual(parsed["mcp_servers"], {})
+                            self.assertEqual(set(parsed["mcp_servers"].keys()), expected_mcps)
                             self.assertNotIn("model_provider", parsed)
                         elif harness == "claude-code":
                             self.assertTrue((work / "CLAUDE.md").is_file())
                             settings = json.loads((work / ".claude" / "settings.json").read_text(encoding="utf-8"))
                             self.assertEqual(settings["envRefs"], {})
                             mcp = json.loads((work / ".mcp.json").read_text(encoding="utf-8"))
-                            self.assertEqual(mcp["mcpServers"], {})
+                            self.assertEqual(set(mcp["mcpServers"].keys()), expected_mcps)
                             self.assertTrue((work / ".claude" / "skills" / "capability-forge" / "SKILL.md").is_file())
                             self.assertTrue((work / ".claude" / "skills" / "project-memory" / "SKILL.md").is_file())
                         elif harness == "antigravity":
@@ -92,7 +99,7 @@ class TestProjectSeedMatrix(unittest.TestCase):
                             meta, _ = yaml_writer.parse_frontmatter(rule_path.read_text(encoding="utf-8"))
                             self.assertEqual(meta["trigger"], "always_on")
                             mcp = json.loads((work / ".agents" / "mcp.json").read_text(encoding="utf-8"))
-                            self.assertEqual(mcp["mcpServers"], {})
+                            self.assertEqual(set(mcp["mcpServers"].keys()), expected_mcps)
                         elif harness == "dsh":
                             yaml_path = work / ".dsh" / "config.yaml"
                             self.assertTrue(yaml_path.is_file())
