@@ -16,7 +16,24 @@
    - используйте **Wireframe / Edges** и ползунок **Cutaway Y** для осмотра внутренних полостей в реальном времени;
    - переключатель **TTS: ON/OFF** управляет коротким голосовым отчётом браузера (`ru-RU`).
 
-*(По умолчанию HTTP работает на `127.0.0.1:8765`, WebSocket — на `127.0.0.1:8766`; порт и модель настраиваются через `CAD_JARVIS_PORT` и `GEMINI_MODEL`.)*
+*(По умолчанию HTTP работает на `127.0.0.1:8765`, WebSocket — на `127.0.0.1:8766`, лимит шагов `CAD_JARVIS_MAX_STEPS=18`.)*
+
+### Настройка каскада моделей Gemini и резервного провайдера (`.env`)
+
+- **Каскад Gemini (по умолчанию `LLM_PROVIDER=gemini`):** при `429 limit: 0`, `PerDay` или `404` оркестратор мгновенно переключается на следующую модель, а при минутном `429 PerMinute` делает до 2 повторов с backoff:
+  ```ini
+  LLM_PROVIDER=gemini
+  GEMINI_MODELS=gemini-3.8-flash,gemini-3.5-flash-lite
+  CAD_JARVIS_MAX_STEPS=18
+  ```
+- **Резервный OpenAI-совместимый провайдер (OpenRouter / Groq + опциональный Groq Whisper STT):**
+  ```ini
+  LLM_PROVIDER=openai_compat
+  OPENAI_COMPAT_BASE_URL=https://openrouter.ai/api/v1
+  OPENAI_COMPAT_API_KEY=...
+  OPENAI_COMPAT_MODEL=google/gemma-4-31b-it:free
+  GROQ_API_KEY=...   # опционально для голоса Push-to-Talk (whisper-large-v3)
+  ```
 
 ## Архитектура
 

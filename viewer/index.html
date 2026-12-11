@@ -475,6 +475,14 @@
         if (msg.type === "thinking") {
           statusBadge.textContent = `Status: ${msg.detail || "thinking"}`;
           statusBadge.className = "pill warn";
+        } else if (msg.type === "retrying") {
+          statusBadge.textContent = `Retry ${msg.attempt}/${msg.max_attempts} (${msg.delay_s}s)`;
+          statusBadge.className = "pill warn";
+          addFeed("tool", `[API] Пауза ${msg.delay_s}s (${msg.model}: ${msg.reason || "rate limit"})`);
+        } else if (msg.type === "model_switched") {
+          statusBadge.textContent = `Fallback: ${msg.to_model}`;
+          statusBadge.className = "pill warn";
+          addFeed("tool", `[API] Fallback ${msg.from_model} → ${msg.to_model} (${msg.reason || "quota"})`);
         } else if (msg.type === "tool_call") {
           statusBadge.textContent = `Tool: ${msg.name}`;
           statusBadge.className = "pill warn";

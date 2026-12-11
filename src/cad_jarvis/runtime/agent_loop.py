@@ -13,11 +13,17 @@ from google import genai
 from google.genai import types
 
 from cad_jarvis.runtime.mcp_bridge import McpToolSpec
+from cad_jarvis.runtime.resilience import (
+    DEFAULT_GEMINI_MODEL,
+    SleepFn,
+    call_with_model_cascade,
+    parse_gemini_models,
+    parse_max_steps,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_PROMPT_PATH = _REPO_ROOT / "prompts" / "cad_system.md"
 DEFAULT_WORKSPACE_DIR = _REPO_ROOT / "workspace"
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 MAX_HISTORY_CONTENTS = 24
 
 EventCallback = Callable[[dict[str, Any]], Awaitable[None]]
@@ -75,43 +81,35 @@ def load_local_dotenv(env_path: Path | None = None) -> None:
 
 
 def normalize_audio_mime(mime: str | None) -> str:
-    """Strip `;codecs=...` parameters so Gemini receives a clean audio MIME type."""
+    """Strip `;codecs=...` parameters so LLM/STT receives a clean audio MIME type."""
     base = str(mime or "audio/webm").split(";", 1)[0].strip().lower()
     return base or "audio/webm"
 
 
 def load_system_prompt(prompt_path: Path | None = None) -> str:
     """Read Contour B CAD-Jarvis system prompt from `prompts/cad_system.md`."""
-    path = prompt_path or DEFAULT_PROMPT_PATH
-    return path.read_text(encoding="utf-8")
+    return (prompt_path or DEFAULT_PROMPT_PATH).read_text(encoding="utf-8")
 
 
 def _clean_json_schema(node: Any) -> Any:
-    """Strip JSON Schema metadata keys unnecessary for Gemini FunctionDeclaration."""
+    """Strip JSON Schema metadata keys unnecessary for tool declarations."""
     if isinstance(node, list):
         return [_clean_json_schema(item) for item in node]
     if not isinstance(node, dict):
         return node
-    cleaned: dict[str, Any] = {}
-    for key, val in node.items():
-        if key in ("$schema", "title"):
-            continue
-        cleaned[key] = _clean_json_schema(val)
-    return cleaned
+    return {k: _clean_json_schema(v) for k, v in node.items() if k not in ("$schema", "title")}
 
 
 def mcp_tools_to_genai_tools(mcp_tools: Sequence[McpToolSpec]) -> list[types.Tool]:
     """Convert MCP `tools/list` specs into `google-genai` `Tool` declarations."""
-    declarations: list[types.FunctionDeclaration] = []
-    for spec in mcp_tools:
-        schema = _clean_json_schema(spec.input_schema or {"type": "object", "properties": {}})
-        declarations.append(
-            types.FunctionDeclaration(
-                name=spec.name,
-                description=spec.description,
-                parameters_json_schema=schema,
-            )
+    declarations = [
+        types.FunctionDeclaration(
+            name=spec.name,
+            description=spec.description,
+            parameters_json_schema=_clean_json_schema(spec.input_schema or {"type": "object", "properties": {}}),
         )
+        for spec in mcp_tools
+    ]
     return [types.Tool(function_declarations=declarations)] if declarations else []
 
 
@@ -136,9 +134,8 @@ def _args_preview(args: dict[str, Any]) -> str:
 def _read_confined_png(grid_png_str: str, workspace_dir: Path) -> bytes | None:
     """Read rendered Vision Loop PNG only if strictly inside `workspace_dir`."""
     try:
-        ws_root = workspace_dir.resolve()
         candidate = Path(grid_png_str).resolve()
-        candidate.relative_to(ws_root)
+        candidate.relative_to(workspace_dir.resolve())
     except (OSError, ValueError):
         return None
     if not candidate.is_file() or candidate.suffix.lower() != ".png":
@@ -147,7 +144,9 @@ def _read_confined_png(grid_png_str: str, workspace_dir: Path) -> bytes | None:
 
 
 class CadAgentLoop:
-    """Runs bounded Gemini tool-calling + Vision Loop turns over `McpStdioBridge`."""
+    """Runs bounded Gemini tool-calling + Vision Loop turns with retry & model cascade."""
+
+    provider = "gemini"
 
     def __init__(
         self,
@@ -155,16 +154,20 @@ class CadAgentLoop:
         *,
         genai_client: Any | None = None,
         model: str | None = None,
+        models: Sequence[str] | None = None,
         system_prompt: str | None = None,
         workspace_dir: Path | None = None,
-        max_steps: int = 10,
+        max_steps: int | None = None,
+        sleep_fn: SleepFn = asyncio.sleep,
     ) -> None:
         self.mcp = mcp_bridge
         self._client = genai_client
-        self.model = (model or os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL).strip()
+        self.models = parse_gemini_models(explicit_model=model, explicit_models=models)
+        self.model = self.models[0]
         self.system_prompt = system_prompt if system_prompt is not None else load_system_prompt()
         self.workspace_dir = (workspace_dir or DEFAULT_WORKSPACE_DIR).resolve()
-        self.max_steps = max(1, int(max_steps))
+        self.max_steps = parse_max_steps(max_steps)
+        self._sleep_fn = sleep_fn
         self.history: list[types.Content] = []
         self._genai_tools: list[types.Tool] | None = None
         self.latest_metrics: dict[str, Any] | None = None
@@ -179,17 +182,17 @@ class CadAgentLoop:
 
     async def _ensure_tools(self) -> list[types.Tool]:
         if self._genai_tools is None:
-            specs = await self.mcp.list_tools()
-            self._genai_tools = mcp_tools_to_genai_tools(specs)
+            self._genai_tools = mcp_tools_to_genai_tools(await self.mcp.list_tools())
         return self._genai_tools
 
     async def _emit(self, callback: EventCallback | None, event: dict[str, Any]) -> None:
         if callback is not None:
             await callback(event)
 
-    def _trim_history(self) -> None:
-        if len(self.history) > MAX_HISTORY_CONTENTS:
-            self.history = self.history[-MAX_HISTORY_CONTENTS:]
+    def _promote_model(self, active_model: str) -> None:
+        self.model = active_model
+        if active_model in self.models and self.models[0] != active_model:
+            self.models = [active_model, *[m for m in self.models if m != active_model]]
 
     async def run_turn(
         self,
@@ -199,16 +202,12 @@ class CadAgentLoop:
         audio_mime: str = "audio/webm",
         on_event: EventCallback | None = None,
     ) -> AgentTurnResult:
-        """Execute a complete multimodal CAD turn with tool execution and Vision Loop."""
+        """Execute a multimodal CAD turn with retry/fallback and Vision Loop."""
         user_parts: list[types.Part] = []
         if audio_bytes:
-            clean_mime = normalize_audio_mime(audio_mime)
-            user_parts.append(types.Part.from_bytes(data=audio_bytes, mime_type=clean_mime))
-            user_parts.append(
-                types.Part.from_text(
-                    text=text.strip() if text and text.strip() else "Выполни голосовую инженерную команду по правилам CAD-Jarvis."
-                )
-            )
+            user_parts.append(types.Part.from_bytes(data=audio_bytes, mime_type=normalize_audio_mime(audio_mime)))
+            prompt_text = text.strip() if text and text.strip() else "Выполни голосовую инженерную команду по правилам CAD-Jarvis."
+            user_parts.append(types.Part.from_text(text=prompt_text))
         elif text and text.strip():
             user_parts.append(types.Part.from_text(text=text.strip()))
         else:
@@ -224,18 +223,23 @@ class CadAgentLoop:
         final_text = ""
 
         for step in range(self.max_steps):
-            await self._emit(on_event, {"type": "thinking", "detail": f"step {step + 1}/{self.max_steps}"})
-            config = types.GenerateContentConfig(
-                system_instruction=self.system_prompt,
-                tools=tools,
-                temperature=0.2,
+            await self._emit(on_event, {"type": "thinking", "detail": f"step {step + 1}/{self.max_steps} ({self.model})"})
+            config = types.GenerateContentConfig(system_instruction=self.system_prompt, tools=tools, temperature=0.2)
+            snapshot_history = list(self.history)
+
+            async def _invoke(model_name: str) -> Any:
+                return await asyncio.to_thread(
+                    client.models.generate_content,
+                    model=model_name,
+                    contents=snapshot_history,
+                    config=config,
+                )
+
+            response, used_model = await call_with_model_cascade(
+                self.models, _invoke, on_event=on_event, sleep_fn=self._sleep_fn
             )
-            response = await asyncio.to_thread(
-                client.models.generate_content,
-                model=self.model,
-                contents=list(self.history),
-                config=config,
-            )
+            self._promote_model(used_model)
+
             candidates = getattr(response, "candidates", None) or []
             if candidates and getattr(candidates[0], "content", None) is not None:
                 self.history.append(candidates[0].content)
@@ -251,11 +255,9 @@ class CadAgentLoop:
                 args = dict(fc.args) if getattr(fc, "args", None) else {}
                 result = await self.mcp.call_tool(name, args)
                 ok = bool(result.get("ok", False))
-                traces.append(ToolTrace(name=name, args_preview=_args_preview(args), ok=ok))
-                await self._emit(
-                    on_event,
-                    {"type": "tool_call", "name": name, "args_preview": _args_preview(args), "ok": ok},
-                )
+                preview = _args_preview(args)
+                traces.append(ToolTrace(name=name, args_preview=preview, ok=ok))
+                await self._emit(on_event, {"type": "tool_call", "name": name, "args_preview": preview, "ok": ok})
 
                 metrics = _extract_metrics(result)
                 if metrics:
@@ -270,8 +272,6 @@ class CadAgentLoop:
 
                 clean_resp = {k: v for k, v in result.items() if k != "grid_png_base64"}
                 response_parts.append(types.Part.from_function_response(name=name, response=clean_resp))
-
-                # Vision Loop: attach rendered 4-view 1024x1024 PNG bytes for Gemini visual inspection
                 if name == "render_multiview" and ok and isinstance(result.get("grid_png"), str):
                     png_bytes = _read_confined_png(result["grid_png"], self.workspace_dir)
                     if png_bytes:
@@ -279,13 +279,8 @@ class CadAgentLoop:
 
             self.history.append(types.Content(role="user", parts=response_parts))
         else:
-            final_text = "Достигнут лимит шагов агента (10). Уточните задачу или проверьте состояние модели."
+            final_text = f"Достигнут лимит шагов агента ({self.max_steps}). Уточните задачу или проверьте состояние модели."
 
-        self._trim_history()
-        return AgentTurnResult(
-            reply_text=final_text or "Готово.",
-            tool_calls=traces,
-            metrics=self.latest_metrics,
-            model_updated=model_updated,
-            stl_path=latest_stl,
-        )
+        if len(self.history) > MAX_HISTORY_CONTENTS:
+            self.history = self.history[-MAX_HISTORY_CONTENTS:]
+        return AgentTurnResult(final_text or "Готово.", traces, self.latest_metrics, model_updated, latest_stl)
