@@ -22,6 +22,7 @@ import websockets.asyncio.server as ws_server
 
 from cad_jarvis.runtime.agent_loop import CadAgentLoop, load_local_dotenv, normalize_audio_mime
 from cad_jarvis.runtime.mcp_bridge import McpStdioBridge
+from cad_jarvis.runtime.openai_compat import OpenAICompatAgentLoop
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _DEFAULT_VIEWER_HTML = _REPO_ROOT / "viewer" / "index.html"
@@ -64,11 +65,7 @@ def resolve_latest_stl(workspace_dir: Path) -> Path | None:
 
 
 def _make_http_handler(
-    *,
-    viewer_html: Path,
-    workspace_dir: Path,
-    ws_port: int,
-    metrics_getter: Callable[[], dict[str, Any] | None],
+    *, viewer_html: Path, workspace_dir: Path, ws_port: int, metrics_getter: Callable[[], dict[str, Any] | None],
 ) -> type[BaseHTTPRequestHandler]:
     class CadViewerHttpHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
@@ -85,30 +82,41 @@ def _make_http_handler(
         def do_GET(self) -> None:  # noqa: N802
             path = urlsplit(self.path).path
             if path in ("/", "/index.html"):
-                if not viewer_html.is_file():
+                if viewer_html.is_file():
+                    self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", viewer_html.read_bytes())
+                else:
                     self._send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"viewer/index.html not found")
-                    return
-                self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", viewer_html.read_bytes())
-                return
-            if path == "/config.json":
+            elif path == "/config.json":
                 payload = json.dumps({"ws_port": ws_port, "metrics": metrics_getter()}).encode("utf-8")
                 self._send_bytes(HTTPStatus.OK, "application/json; charset=utf-8", payload)
-                return
-            if path in ("/model.stl", "/workspace/build/model.stl"):
+            elif path in ("/model.stl", "/workspace/build/model.stl"):
                 stl_path = resolve_latest_stl(workspace_dir)
                 if stl_path is None:
                     self._send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"No compiled STL found")
-                    return
-                self._send_bytes(HTTPStatus.OK, "application/octet-stream", stl_path.read_bytes())
-                return
-            self._send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Not Found")
+                else:
+                    self._send_bytes(HTTPStatus.OK, "application/octet-stream", stl_path.read_bytes())
+            else:
+                self._send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Not Found")
 
     return CadViewerHttpHandler
 
 
+def build_agent_loop(
+    bridge: McpStdioBridge,
+    *,
+    workspace_dir: Path,
+    genai_client: Any | None = None,
+) -> CadAgentLoop | OpenAICompatAgentLoop:
+    """Select active LLM provider (`gemini` or `openai_compat`) from `LLM_PROVIDER`."""
+    provider = (os.environ.get("LLM_PROVIDER") or "gemini").strip().lower()
+    if provider == "openai_compat" and genai_client is None:
+        return OpenAICompatAgentLoop(bridge, workspace_dir=workspace_dir)
+    return CadAgentLoop(bridge, genai_client=genai_client, workspace_dir=workspace_dir)
+
+
 async def handle_ws_message(
     raw_message: str,
-    agent_loop: CadAgentLoop,
+    agent_loop: Any,
     send_json: Callable[[dict[str, Any]], Awaitable[None]],
     *,
     turn_lock: asyncio.Lock | None = None,
@@ -161,20 +169,12 @@ async def handle_ws_message(
     lock = turn_lock or asyncio.Lock()
     async with lock:
         try:
-            result = await agent_loop.run_turn(
-                text=text_arg,
-                audio_bytes=audio_bytes,
-                audio_mime=audio_mime,
-                on_event=send_json,
-            )
+            result = await agent_loop.run_turn(text=text_arg, audio_bytes=audio_bytes, audio_mime=audio_mime, on_event=send_json)
             await send_json(
                 {
                     "type": "reply",
                     "text": result.reply_text,
-                    "tool_calls": [
-                        {"name": tc.name, "args_preview": tc.args_preview, "ok": tc.ok}
-                        for tc in result.tool_calls
-                    ],
+                    "tool_calls": [{"name": tc.name, "args_preview": tc.args_preview, "ok": tc.ok} for tc in result.tool_calls],
                     "metrics": result.metrics,
                     "model_updated": result.model_updated,
                 }
@@ -205,7 +205,7 @@ async def run_runtime_server(
     async with McpStdioBridge(workspace_dir=ws_dir) as bridge:
         tools = await bridge.list_tools()
         _log_console(f"MCP connected: {len(tools)} tools ready.")
-        agent_loop = CadAgentLoop(bridge, genai_client=genai_client, workspace_dir=ws_dir)
+        agent_loop = build_agent_loop(bridge, workspace_dir=ws_dir, genai_client=genai_client)
 
         async def _ws_handler(websocket: Any) -> None:
             clients.add(websocket)
@@ -232,17 +232,10 @@ async def run_runtime_server(
                 _log_console(f"WS disconnected: {peer} (active={len(clients)})")
 
         # Bind WebSocket server FIRST so port is guaranteed open before HTTP viewer serves HTML.
-        async with ws_server.serve(
-            _ws_handler,
-            "127.0.0.1",
-            ws_port_eff,
-            max_size=10 * 1024 * 1024,
-        ) as ws_srv:
+        async with ws_server.serve(_ws_handler, "127.0.0.1", ws_port_eff, max_size=10 * 1024 * 1024) as ws_srv:
             actual_ws_port = int(ws_srv.sockets[0].getsockname()[1])
             handler_cls = _make_http_handler(
-                viewer_html=html_path,
-                workspace_dir=ws_dir,
-                ws_port=actual_ws_port,
+                viewer_html=html_path, workspace_dir=ws_dir, ws_port=actual_ws_port,
                 metrics_getter=lambda: agent_loop.latest_metrics,
             )
             httpd = _ReuseThreadingHTTPServer(("127.0.0.1", http_port), handler_cls)
@@ -250,10 +243,20 @@ async def run_runtime_server(
             http_thread = threading.Thread(target=httpd.serve_forever, name="cad-jarvis-http", daemon=True)
             http_thread.start()
 
-            api_status = "set" if (os.environ.get("GEMINI_API_KEY") or "").strip() else "missing"
+            if agent_loop.provider == "openai_compat":
+                key_status = "set" if (os.environ.get("OPENAI_COMPAT_API_KEY") or "").strip() else "missing"
+                stt_status = "groq-whisper" if (os.environ.get("GROQ_API_KEY") or "").strip() else "text-only"
+                key_info = f"OPENAI_COMPAT_API_KEY: {key_status} | Voice STT: {stt_status}"
+            else:
+                key_status = "set" if (os.environ.get("GEMINI_API_KEY") or "").strip() else "missing"
+                key_info = f"GEMINI_API_KEY: {key_status}"
+            models_str = " -> ".join(getattr(agent_loop, "models", [agent_loop.model]))
             _log_console(f"WebSocket listening on ws://127.0.0.1:{actual_ws_port}")
             _log_console(f"HTTP viewer listening on http://127.0.0.1:{actual_http_port}")
-            _log_console(f"Model: {agent_loop.model} | GEMINI_API_KEY: {api_status} | Press Ctrl+C to stop.")
+            _log_console(
+                f"Provider: {agent_loop.provider} | Models: {models_str} | "
+                f"Max steps: {agent_loop.max_steps} | {key_info} | Press Ctrl+C to stop."
+            )
             if on_ready is not None:
                 on_ready(actual_http_port, actual_ws_port)
             try:
